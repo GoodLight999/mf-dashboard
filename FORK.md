@@ -9,7 +9,6 @@
 | `MF_BASE_HOST` | `moneyforward.com` | ME本体の接続先ホスト。`mizuho.x.moneyforward.com` 等に切替可能。実装: `packages/meta/src/urls.ts` |
 | `MF_ID_BASE_HOST` | `id.<MF_BASE_HOST>` | MFIDログインのホスト（みずほ版の実際のURL構造は実クロール時に要確認） |
 | `MF_ENABLE_WRITES` | 無効 | `1` の時だけカテゴリ反映などの書き込み系を許可。ガード実装: `packages/meta/src/writes.ts`、適用箇所: `apps/crawler/src/category-decision/apply.ts` |
-| `AI_BASE_URL` | 未設定 | LLMをOpenAI互換エンドポイントへ向ける（既存サブスク利用で課金0にする場合） |
 
 URLは `packages/meta/src/urls.ts` の1ファイルに集約されているため、接続先の改修はそこだけで完結する。
 
@@ -29,5 +28,5 @@ URLは `packages/meta/src/urls.ts` の1ファイルに集約されているた�
 
 ## 課金ポリシー
 
-LLMは `AI_PROVIDER`/`AI_MODEL`/`AI_API_KEY`（+本フォークの `AI_BASE_URL`）で指定。
+LLMは `AI_PROVIDER`/`AI_MODEL`/`AI_API_KEY` で指定。
 既存のサブスク互換エンドポイントへ向ければ追加課金0。従量課金の直接利用はしない。
