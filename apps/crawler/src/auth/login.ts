@@ -1,4 +1,4 @@
-import { mfUrls } from "@mf-dashboard/meta/urls";
+import { mfLoginFlow, mfUrls } from "@mf-dashboard/meta/urls";
 import type { BrowserContext, Page } from "playwright";
 import { log, debug } from "../logger.js";
 import { navigateToAccountsPage } from "../scrapers/refresh.js";
@@ -26,6 +26,16 @@ const SELECTORS = {
   meSignIn: 'button:has-text("Sign in")',
 };
 
+// [fork] 旧来型 ME フォーム（legacy フロー・みずほ版など MFID を持たないホスト）のセレクタ。
+// 2026-10-28 実測: form#new_sign_in_session_service・action=/session、
+// email/password は sign_in_session_service[email]/[password]、送信は input#login-btn-sumit
+// （id の "sumit" は実サイトの表記ゆれそのまま）。
+const LEGACY_SELECTORS = {
+  email: 'input[name="sign_in_session_service[email]"]',
+  password: 'input[name="sign_in_session_service[password]"]',
+  submit: "#login-btn-sumit",
+};
+
 function isLoggedInUrl(url: string): boolean {
   try {
     const currentUrl = new URL(url);
@@ -41,6 +51,11 @@ function isLoggedInUrl(url: string): boolean {
 
 function buildAccountSelector(username: string): string {
   return `button:has-text("${username}"), button:has-text("メールアドレスでログイン"), button:has-text("Sign in with email")`;
+}
+
+// [fork] mfUrls 由来のホスト名から regex を組むためのエスケープ（ホスト名の "." 等を退避）。
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function waitForUrlChange(page: Page, timeout: number = TIMEOUTS.redirect): Promise<void> {
@@ -142,6 +157,13 @@ export async function loginWithAuthState(page: Page, context: BrowserContext): P
 export async function login(page: Page): Promise<void> {
   const { username, password } = await getCredentials();
 
+  // [fork] legacy フロー（旧来型 ME フォーム・みずほ版等）は MFID 二段階を持たないため、
+  // 同一画面の email+password を入れて送信する専用経路へ分岐する。
+  if (mfLoginFlow === "legacy") {
+    await loginLegacyMeForm(page, username, password);
+    return;
+  }
+
   debug("Navigating to login page...");
   await page.goto(mfUrls.auth.signIn, {
     waitUntil: "domcontentloaded",
@@ -177,9 +199,12 @@ export async function login(page: Page): Promise<void> {
 
   // Wait for redirect after login
   debug("Waiting for login to complete...");
-  await page.waitForURL(/https:\/\/(id\.)?moneyforward\.com\/.*/, {
-    timeout: TIMEOUTS.login,
-  });
+  await page.waitForURL(
+    new RegExp(`https:\\/\\/(id\\.)?${escapeRegExp(mfUrls.meHost)}\\/.*/`),
+    {
+      timeout: TIMEOUTS.login,
+    },
+  );
 
   // Navigate to Money Forward ME - will redirect to MFID for auth
   debug("Navigating to Money Forward ME...");
@@ -195,7 +220,7 @@ export async function login(page: Page): Promise<void> {
   if (currentUrl.startsWith(mfUrls.signIn)) {
     // Wait for redirect to MFID
     debug("Waiting for MFID redirect...");
-    await page.waitForURL(/id\.moneyforward\.com/, {
+    await page.waitForURL(new RegExp(escapeRegExp(mfUrls.idHost)), {
       timeout: TIMEOUTS.long,
     });
     currentUrl = page.url();
@@ -222,9 +247,14 @@ export async function login(page: Page): Promise<void> {
     await accountButton.click();
 
     // Wait for either password page or direct redirect to ME
-    await page.waitForURL(/id\.moneyforward\.com\/sign_in\/password|moneyforward\.com\//, {
-      timeout: TIMEOUTS.long,
-    });
+    await page.waitForURL(
+      new RegExp(
+        `${escapeRegExp(mfUrls.idHost)}\\/sign_in\\/password|${escapeRegExp(mfUrls.meHost)}\\/`,
+      ),
+      {
+        timeout: TIMEOUTS.long,
+      },
+    );
     currentUrl = page.url();
   }
 
@@ -252,6 +282,39 @@ export async function login(page: Page): Promise<void> {
 
   // Recheck against an authenticated-only page. moneyforward.com/ itself is
   // publicly accessible and therefore cannot be used as proof of login.
+  await navigateToAccountsPage(page);
+  await waitForUrlChange(page);
+
+  if (!isLoggedInUrl(page.url())) {
+    throw new Error("Login failed: browser did not reach Money Forward ME");
+  }
+
+  log("Login successful!");
+}
+
+/**
+ * [fork] 旧来型 ME フォームでのログイン（みずほ版など MFID を持たないホスト）。
+ * MFID 二段階を経由しないため、完了判定は ME 本体の URL で行う。
+ */
+async function loginLegacyMeForm(page: Page, username: string, password: string): Promise<void> {
+  debug("Navigating to legacy ME login page...");
+  await page.goto(mfUrls.signIn, { waitUntil: "domcontentloaded" });
+
+  debug("Entering credentials on the legacy form...");
+  const emailInput = page.locator(LEGACY_SELECTORS.email);
+  await emailInput.waitFor({ state: "visible", timeout: TIMEOUTS.medium });
+  await emailInput.fill(username);
+  await page.locator(LEGACY_SELECTORS.password).fill(password);
+
+  debug("Submitting legacy form...");
+  await page.locator(LEGACY_SELECTORS.submit).first().click();
+
+  debug("Waiting for login to complete...");
+  await page.waitForURL(new RegExp(`^https://${escapeRegExp(mfUrls.meHost)}/`), {
+    timeout: TIMEOUTS.login,
+  });
+
+  // 認証が必要なページへの到達で確定させる（ME 本体トップは公開ページのため証明にならない）。
   await navigateToAccountsPage(page);
   await waitForUrlChange(page);
 

@@ -18,6 +18,16 @@ vi.mock("@1password/sdk", () => ({
   createClient: mockCreateClient,
 }));
 
+// [fork] 1Password 経路のテストでは認証情報ファイルの実在に挙動を依存させない。
+// 既定ファイル (~/.secrets/mf_mizuho.txt) が存在するホスト (VPS/TSUKUMO) でも
+// 常に「ファイルが読めない」状態へ固定する。これにより getCredentials() は
+// 必ず 1Password 経路まで到達し、実認証情報がテスト差分へ出力されることもない。
+vi.mock("node:fs", () => ({
+  readFileSync: vi.fn(() => {
+    throw new Error("credentials file reads are disabled in unit tests");
+  }),
+}));
+
 // Mock process.exit
 vi.spyOn(process, "exit").mockImplementation(() => {
   throw new Error("process.exit called");
@@ -31,8 +41,19 @@ describe("credentials", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     _resetOpClient();
+    // [fork] MF_EMAIL / MF_PASSWORD / MF_CREDENTIALS_FILE が実環境 (.env 含む) から
+    // 混入すると 1Password 経路の前提が崩れるため、必ず除外してから環境を構築する。
+    const sanitized: Record<string, string> = {};
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (key === "MF_EMAIL" || key === "MF_PASSWORD" || key === "MF_CREDENTIALS_FILE") {
+        continue;
+      }
+      if (typeof value === "string") {
+        sanitized[key] = value;
+      }
+    }
     process.env = {
-      ...originalEnv,
+      ...sanitized,
       OP_SERVICE_ACCOUNT_TOKEN: "test-token",
       OP_VAULT: "test-vault",
       OP_ITEM: "test-item",
