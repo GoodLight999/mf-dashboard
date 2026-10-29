@@ -61,6 +61,7 @@ const navItems: NavItem[] = [
     icon: Calculator,
   },
   { title: "資産レポート", path: "report", icon: (p: { className?: string }) => <span className={p.className}>📄</span> },
+  { title: "資産レポート(推移)", path: "zvault", icon: (p: { className?: string }) => <span className={p.className}>📈</span> },
 ];
 
 export function Sidebar() {
