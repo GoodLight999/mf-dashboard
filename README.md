@@ -79,3 +79,24 @@ flowchart TD
 ```
 
 SQLiteはwebとcrawlerで共有する。外部アクセスはCloudflare TunnelとAccessで保護し、Googleログインとメールアドレスの許可リストを通過したユーザーだけに限定する。詳しい構築手順は[セットアップガイド](docs/setup.md)を参照。
+
+## zvault スナップショット生成（フォーク追加・t_12ebbaaf）
+
+`tools/export_zvault_snapshot.py` は `data/moneyforward.db` を読み取り専用で開き、旧資産レポートサイト（zvault）用の `portfolio_snapshot.json` を **Zaim と同一スキーマ**で生成する（Zaim API は 2026-12-07 停止のため供給元を MoneyForward へ差し替え。zvault 側の画面コードは無変更）。
+
+```
+python3 -B tools/export_zvault_snapshot.py data/moneyforward.db --out data/zvault-portfolio-snapshot.json
+```
+
+写像規則（詳細はツール冒頭のdocstringが正。変更時は両方を更新する）:
+
+- **対象**: group 0 の「holding_values を持つ最新 daily_snapshots」1件。金額は `holding_values.amount`（円）のみから計算。
+- **securities**: 金融機関カテゴリ「証券」の口座＝1グループ（`zaim_sec_rakuten` / `zaim_sec_sbi` / `*moomoo*` は app.py の表示名対応表に合わせる。未知の証券口座は口座名をキーにする）。「年金」カテゴリと unknown 口座の資産カテゴリ「年金」は `zaim_sec_nrk` に統合。
+- **crypto**: 金融機関カテゴリ「暗号資産・FX・貴金属」＝`ext:` 口座（Binance/BITPOINT/Zerion/BitLending。`tools/import_external_assets.py` が zaim-sync スナップショットから取込んだ値）。`quantity` キー使用。earn_type/position_id/apy は MF に無いため付与しない（app.py は spot 表示にフォールバック）。
+- **cash**: 「銀行」の口座（＋カード/通販/電子マネーの資産行・通常0円）。
+- **points**: 資産カテゴリ「ポイント・マイル」の行。
+- **liabilities**: `type='liability'` の全行を計上（Zaim 時代の調整用/メモ行は MF に存在しないため `included_in_net` は常に true）。
+- **検算内蔵**: 未分類の資産行があれば生成せず落ちる／`net_total` ＝ Σ資産−Σ負債 ＝ net_breakdown 合計／各セクション total ＝ 保有行合計／同日の `asset_history.total_assets` と突合。不一致時は stderr 1 行＋exit 1。
+- **既知の非互換**: `living_expenses` は Zaim 取引明細依存のため `status: unavailable` のプレースホルダを出す（zvault の app.py はこのキーを参照しない・grep 実測）。
+
+日次運用は TSUKUMO の `~/mf-work/bin/mf-daily-sync.sh` step 3.7 が、生成 → VPS `/var/lib/zvault/` へ原子的差し替え（`.incoming-` → `install -o zvault` → `mv`）→ 当日分の `portfolio_history/YYYY-MM-DD.json` 保存までを既存の失敗カウンタ／2回連続通知の仕組みに乗せて実行する。
