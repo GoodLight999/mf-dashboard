@@ -18,6 +18,7 @@ test-groups-moneyforward.db
 test-moneyforward.db*
 data/*
 !data/category-rules.example.json
+apps/web/data/
 *.db-shm
 *.db-wal
 secrets/

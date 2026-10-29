@@ -6,6 +6,7 @@ import {
   PiggyBank,
   Landmark,
   Calculator,
+  FileText,
   Lightbulb,
   X,
 } from "lucide-react";
@@ -59,6 +60,11 @@ const navItems: NavItem[] = [
     title: "シミュレーター",
     path: "simulator",
     icon: Calculator,
+  },
+  {
+    title: "資産レポート",
+    path: "report",
+    icon: FileText,
   },
 ];
 
