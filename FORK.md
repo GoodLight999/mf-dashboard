@@ -24,6 +24,7 @@ URLは `packages/meta/src/urls.ts` の1ファイルに集約されているた�
 - 静的書き出しは上流内蔵の `build:demo`（`DEMO_MODE=true` → `output:"export"`、APIルート無効）を使用。
 - ビルドはTSUKUMO側で実施し、生成物 `apps/web/out/` をSCP（`*.tmp` 経由で `mv` 原子置換）→ VPS nginxで配信。
 - 鮮度表示: `scripts/stamp-freshness.mjs`（ビルド後に `out/index.html` へ「最終更新」バナーを差し込み）。
+- 資産レポート（`/report`）: ビルド前に `python3 tools/asset_summary_text.py "$DB_PATH" > apps/web/data/asset-report.txt` を実行する（ページはこの1枚を `<pre>` 表示。未生成なら案内文のみ出て上流のビルドは壊れない）。外部資産（Binance/BITPOINT/Zerion/BitLending）は事前に `python3 tools/import_external_assets.py --db "$DB_PATH"` で取り込む。**クロールが新しいスナップショットを作るたびに再実行が必須**（クローラは外部口座を知らないため）。取り消しは `--remove-ext`。
 - 公開は Cloudflare Tunnel + Access（本人Googleアカウントのみ許可）。
 
 ## 課金ポリシー
