@@ -6,7 +6,6 @@ import {
   PiggyBank,
   Landmark,
   Calculator,
-  FileText,
   Lightbulb,
   X,
 } from "lucide-react";
@@ -61,11 +60,7 @@ const navItems: NavItem[] = [
     path: "simulator",
     icon: Calculator,
   },
-  {
-    title: "資産レポート",
-    path: "report",
-    icon: FileText,
-  },
+  { title: "資産レポート", path: "report", icon: (p: { className?: string }) => <span className={p.className}>📄</span> },
 ];
 
 export function Sidebar() {
