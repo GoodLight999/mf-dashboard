@@ -1,0 +1,605 @@
+{
+ "$": [
+  "dict"
+ ],
+ "$.cash": [
+  "dict"
+ ],
+ "$.cash.institutions": [
+  "list"
+ ],
+ "$.cash.institutions[]": [
+  "dict"
+ ],
+ "$.cash.institutions[].institution": [
+  "str"
+ ],
+ "$.cash.institutions[].jpy_value": [
+  "int"
+ ],
+ "$.cash.total": [
+  "int"
+ ],
+ "$.crypto": [
+  "dict"
+ ],
+ "$.crypto.earn_note": [
+  "str"
+ ],
+ "$.crypto.holdings": [
+  "list"
+ ],
+ "$.crypto.holdings[]": [
+  "dict"
+ ],
+ "$.crypto.holdings[].apy": [
+  "str"
+ ],
+ "$.crypto.holdings[].earn_type": [
+  "str"
+ ],
+ "$.crypto.holdings[].jpy_value": [
+  "int"
+ ],
+ "$.crypto.holdings[].position_id": [
+  "str"
+ ],
+ "$.crypto.holdings[].provider": [
+  "str"
+ ],
+ "$.crypto.holdings[].quantity": [
+  "str"
+ ],
+ "$.crypto.holdings[].symbol": [
+  "str"
+ ],
+ "$.crypto.sync_note": [
+  "str"
+ ],
+ "$.crypto.total": [
+  "int"
+ ],
+ "$.db_generation": [
+  "dict"
+ ],
+ "$.db_generation.cash": [
+  "str"
+ ],
+ "$.db_generation.liabilities": [
+  "str"
+ ],
+ "$.db_generation.points": [
+  "str"
+ ],
+ "$.db_generation.securities.zaim_sec_moomoo": [
+  "str"
+ ],
+ "$.db_generation.securities.zaim_sec_nrk": [
+  "str"
+ ],
+ "$.db_generation.securities.zaim_sec_rakuten": [
+  "str"
+ ],
+ "$.db_generation.securities.zaim_sec_sbi": [
+  "str"
+ ],
+ "$.definitions": [
+  "dict"
+ ],
+ "$.definitions.cash": [
+  "str"
+ ],
+ "$.definitions.crypto": [
+  "str"
+ ],
+ "$.definitions.liabilities": [
+  "str"
+ ],
+ "$.definitions.net_total": [
+  "str"
+ ],
+ "$.definitions.points": [
+  "str"
+ ],
+ "$.generated_at": [
+  "str"
+ ],
+ "$.liabilities": [
+  "dict"
+ ],
+ "$.liabilities.net_total_rows": [
+  "int"
+ ],
+ "$.liabilities.rows": [
+  "list"
+ ],
+ "$.liabilities.rows[]": [
+  "dict"
+ ],
+ "$.liabilities.rows[].included_in_net": [
+  "bool"
+ ],
+ "$.liabilities.rows[].jpy_value": [
+  "int"
+ ],
+ "$.liabilities.rows[].name": [
+  "str"
+ ],
+ "$.liabilities.total": [
+  "int"
+ ],
+ "$.living_expenses": [
+  "dict"
+ ],
+ "$.living_expenses.balance_view": [
+  "dict"
+ ],
+ "$.living_expenses.balance_view.cash_delta": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.cash_end": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.cash_start": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.conclusion": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.liabilities_delta": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.liabilities_end": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.liabilities_start": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.reason": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.recorded_flows": [
+  "dict"
+ ],
+ "$.living_expenses.balance_view.recorded_flows.card_debit": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.recorded_flows.excluded_income": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.recorded_flows.living_expense": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.recorded_flows.other_excluded": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.recorded_flows.real_income": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.recorded_net": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.snapshot_days": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.total_delta": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.total_end": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.total_start": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.unmatched_records": [
+  "list"
+ ],
+ "$.living_expenses.balance_view.unmatched_records[]": [
+  "dict"
+ ],
+ "$.living_expenses.balance_view.unmatched_records[].amount": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.unmatched_records[].date": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.unmatched_records[].label": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.unreconciled_diff": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.unrecorded_moves": [
+  "list"
+ ],
+ "$.living_expenses.balance_view.unrecorded_moves[]": [
+  "dict"
+ ],
+ "$.living_expenses.balance_view.unrecorded_moves[].date": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.unrecorded_moves[].delta": [
+  "int"
+ ],
+ "$.living_expenses.balance_view.window_end": [
+  "str"
+ ],
+ "$.living_expenses.balance_view.window_start": [
+  "str"
+ ],
+ "$.living_expenses.card_reconciliation": [
+  "dict"
+ ],
+ "$.living_expenses.card_reconciliation.card_debit_excluded_total": [
+  "int"
+ ],
+ "$.living_expenses.card_reconciliation.card_gap_total": [
+  "int"
+ ],
+ "$.living_expenses.card_reconciliation.card_usage_excluded_elsewhere_total": [
+  "int"
+ ],
+ "$.living_expenses.card_reconciliation.card_usage_in_living_total": [
+  "int"
+ ],
+ "$.living_expenses.card_reconciliation.card_usage_recorded_total": [
+  "int"
+ ],
+ "$.living_expenses.card_reconciliation.note": [
+  "str"
+ ],
+ "$.living_expenses.definitions": [
+  "dict"
+ ],
+ "$.living_expenses.definitions.balance_view": [
+  "str"
+ ],
+ "$.living_expenses.definitions.double_count_prevention": [
+  "str"
+ ],
+ "$.living_expenses.definitions.living_expenses": [
+  "str"
+ ],
+ "$.living_expenses.definitions.real_income": [
+  "str"
+ ],
+ "$.living_expenses.definitions.refunds": [
+  "str"
+ ],
+ "$.living_expenses.definitions.scope": [
+  "str"
+ ],
+ "$.living_expenses.definitions.transfers_and_investments": [
+  "str"
+ ],
+ "$.living_expenses.definitions.uncategorized": [
+  "str"
+ ],
+ "$.living_expenses.latest_tx_date": [
+  "str"
+ ],
+ "$.living_expenses.months": [
+  "list"
+ ],
+ "$.living_expenses.months[]": [
+  "dict"
+ ],
+ "$.living_expenses.months[].card_debit_excluded": [
+  "int"
+ ],
+ "$.living_expenses.months[].card_gap": [
+  "int"
+ ],
+ "$.living_expenses.months[].card_usage_excluded_elsewhere": [
+  "int"
+ ],
+ "$.living_expenses.months[].card_usage_in_living": [
+  "int"
+ ],
+ "$.living_expenses.months[].card_usage_recorded": [
+  "int"
+ ],
+ "$.living_expenses.months[].end_date": [
+  "str"
+ ],
+ "$.living_expenses.months[].excluded_expense_total": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses": [
+  "dict"
+ ],
+ "$.living_expenses.months[].excluded_expenses.カード決済引落 (二重計上防止除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.口座間振替 (ことら送金除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.暗号資産・JPYC等 (投資元本除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.現金引出 (振替除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.証券積立・株式買付等 (投資元本除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.証券関連出金 (投資元本除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_expenses.電子マネーチャージ (振替除外)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_income_total": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_incomes": [
+  "dict"
+ ],
+ "$.living_expenses.months[].excluded_incomes.口座間振替 (ことら送金)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_incomes.暗号資産・JPYC資金移動": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_incomes.証券自動スイープ (投資資金移動)": [
+  "int"
+ ],
+ "$.living_expenses.months[].excluded_incomes.電子マネー移動 (コインプラス)": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown": [
+  "dict"
+ ],
+ "$.living_expenses.months[].expense_breakdown.-": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.その他": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.エンタメ": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.交通": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.交際費": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.住まい": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.医療・保険": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.大型出費": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.日用雑貨": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.未分類": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.税金": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.美容・衣服": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.通信": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_breakdown.食費": [
+  "int"
+ ],
+ "$.living_expenses.months[].expense_total": [
+  "int"
+ ],
+ "$.living_expenses.months[].is_current": [
+  "bool"
+ ],
+ "$.living_expenses.months[].is_partial": [
+  "bool"
+ ],
+ "$.living_expenses.months[].net_cashflow": [
+  "int"
+ ],
+ "$.living_expenses.months[].period_label": [
+  "str"
+ ],
+ "$.living_expenses.months[].real_income_breakdown": [
+  "dict"
+ ],
+ "$.living_expenses.months[].real_income_breakdown.その他収入 (その他)": [
+  "int"
+ ],
+ "$.living_expenses.months[].real_income_breakdown.その他収入 (臨時収入)": [
+  "int"
+ ],
+ "$.living_expenses.months[].real_income_breakdown.利息": [
+  "int"
+ ],
+ "$.living_expenses.months[].real_income_breakdown.報酬・事業収入": [
+  "int"
+ ],
+ "$.living_expenses.months[].real_income_breakdown.給与": [
+  "int"
+ ],
+ "$.living_expenses.months[].real_income_total": [
+  "int"
+ ],
+ "$.living_expenses.months[].refund_total": [
+  "int"
+ ],
+ "$.living_expenses.months[].start_date": [
+  "str"
+ ],
+ "$.living_expenses.months[].tx_count": [
+  "int"
+ ],
+ "$.living_expenses.months[].uncategorized_amount": [
+  "int"
+ ],
+ "$.living_expenses.months[].year_month": [
+  "str"
+ ],
+ "$.living_expenses.status": [
+  "str"
+ ],
+ "$.living_expenses.total_tx_count": [
+  "int"
+ ],
+ "$.living_expenses.updated_at": [
+  "str"
+ ],
+ "$.net_breakdown": [
+  "dict"
+ ],
+ "$.net_breakdown.cash": [
+  "int"
+ ],
+ "$.net_breakdown.crypto": [
+  "int"
+ ],
+ "$.net_breakdown.liabilities": [
+  "int"
+ ],
+ "$.net_breakdown.other": [
+  "int"
+ ],
+ "$.net_breakdown.points": [
+  "int"
+ ],
+ "$.net_breakdown.securities": [
+  "int"
+ ],
+ "$.net_total": [
+  "int"
+ ],
+ "$.points": [
+  "dict"
+ ],
+ "$.points.rows": [
+  "list"
+ ],
+ "$.points.rows[]": [
+  "dict"
+ ],
+ "$.points.rows[].jpy_value": [
+  "int"
+ ],
+ "$.points.rows[].symbol": [
+  "str"
+ ],
+ "$.points.total": [
+  "int"
+ ],
+ "$.rule_version": [
+  "str"
+ ],
+ "$.securities": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_moomoo": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_moomoo.holdings": [
+  "list"
+ ],
+ "$.securities.zaim_sec_moomoo.holdings[]": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_moomoo.holdings[].amount": [
+  "str"
+ ],
+ "$.securities.zaim_sec_moomoo.holdings[].jpy_value": [
+  "int"
+ ],
+ "$.securities.zaim_sec_moomoo.holdings[].symbol": [
+  "str"
+ ],
+ "$.securities.zaim_sec_moomoo.total": [
+  "int"
+ ],
+ "$.securities.zaim_sec_nrk": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_nrk.holdings": [
+  "list"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[]": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[].acquisition_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[].amount": [
+  "str"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[].current_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[].jpy_value": [
+  "int"
+ ],
+ "$.securities.zaim_sec_nrk.holdings[].symbol": [
+  "str"
+ ],
+ "$.securities.zaim_sec_nrk.total": [
+  "int"
+ ],
+ "$.securities.zaim_sec_rakuten": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings": [
+  "list"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[]": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[].acquisition_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[].amount": [
+  "str"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[].current_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[].jpy_value": [
+  "int"
+ ],
+ "$.securities.zaim_sec_rakuten.holdings[].symbol": [
+  "str"
+ ],
+ "$.securities.zaim_sec_rakuten.total": [
+  "int"
+ ],
+ "$.securities.zaim_sec_sbi": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_sbi.holdings": [
+  "list"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[]": [
+  "dict"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[].acquisition_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[].amount": [
+  "str"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[].current_price": [
+  "str"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[].jpy_value": [
+  "int"
+ ],
+ "$.securities.zaim_sec_sbi.holdings[].symbol": [
+  "str"
+ ],
+ "$.securities.zaim_sec_sbi.total": [
+  "int"
+ ]
+}

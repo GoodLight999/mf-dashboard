@@ -92,11 +92,25 @@ python3 -B tools/export_zvault_snapshot.py data/moneyforward.db --out data/zvaul
 
 - **対象**: group 0 の「holding_values を持つ最新 daily_snapshots」1件。金額は `holding_values.amount`（円）のみから計算。
 - **securities**: 金融機関カテゴリ「証券」の口座＝1グループ（`zaim_sec_rakuten` / `zaim_sec_sbi` / `*moomoo*` は app.py の表示名対応表に合わせる。未知の証券口座は口座名をキーにする）。「年金」カテゴリと unknown 口座の資産カテゴリ「年金」は `zaim_sec_nrk` に統合。
-- **crypto**: 金融機関カテゴリ「暗号資産・FX・貴金属」＝`ext:` 口座（Binance/BITPOINT/Zerion/BitLending。`tools/import_external_assets.py` が zaim-sync スナップショットから取込んだ値）。`quantity` キー使用。earn_type/position_id/apy は MF に無いため付与しない（app.py は spot 表示にフォールバック）。
+- **crypto**: 金融機関カテゴリ「暗号資産・FX・貴金属」＝`ext:` 口座（Binance/BITPOINT/Zerion/BitLending。`tools/import_external_assets.py` が zaim-sync スナップショットから取込んだ値）。`quantity` キー使用。
 - **cash**: 「銀行」の口座（＋カード/通販/電子マネーの資産行・通常0円）。
 - **points**: 資産カテゴリ「ポイント・マイル」の行。
 - **liabilities**: `type='liability'` の全行を計上（Zaim 時代の調整用/メモ行は MF に存在しないため `included_in_net` は常に true）。
 - **検算内蔵**: 未分類の資産行があれば生成せず落ちる／`net_total` ＝ Σ資産−Σ負債 ＝ net_breakdown 合計／各セクション total ＝ 保有行合計／同日の `asset_history.total_assets` と突合。不一致時は stderr 1 行＋exit 1。
-- **既知の非互換**: `living_expenses` は Zaim 取引明細依存のため `status: unavailable` のプレースホルダを出す（zvault の app.py はこのキーを参照しない・grep 実測）。
+- **スキーマ契約検証（キー差分0の自動保証）**: 生成のたびに出力JSONの全スキーマパス（配列は `[]` 正規化・型名の集合込み）を基準 `tools/zvault_snapshot_schema.json`（旧Zaim実物 `/var/lib/zvault/portfolio_snapshot.json.zaim-final-20261029` から `tools/gen_zvault_schema_baseline.py` で生成・2026-10-30時点で201パス・値は含まない）と突合し、欠落/追加/型差が1つでもあれば stderr 1 行＋exit 1 で落ちる。基準を作り直すときだけジェネレータを実物に再実行し、差分をレビューで明示する。
+
+暫定値（provisional）— 旧キー契約を維持するための埋め値。MF の DB に対応データが無い項目。キーは消さず旧と同じ型で埋める（捏造しない。「値なし」を型が合う中立値で表現）:
+
+| キー | 暫定値 | 理由 |
+|---|---|---|
+| `crypto.holdings[].earn_type` | `"spot"` | MFにearn区分の列が無い。app.py の省略時表示 `h.get('earn_type','spot')` と同一文字列のため画面は従来と1文字も変わらない |
+| `crypto.holdings[].apy` | `""` | MFに項目が無い（app.py 未参照） |
+| `crypto.holdings[].position_id` | `""` | 同上 |
+| `securities.zaim_sec_moomoo.holdings[].amount` | `""` | MFに口数が無い。app.py は `None/""/"1"` を口数非表示扱いのため画面不変 |
+| `securities.zaim_sec_nrk.holdings[].amount` | `""` | 同上 |
+| `securities.zaim_sec_nrk.holdings[].current_price` | `""` | MFに基準価額が無い。app.py の取得価額推定は実値のときだけ働き `""` は `_f()` で 0.0 ＝ 従来どおり推定対象外 |
+| `living_expenses` 内部の全数値 | `0`／`""`／ラベル付きプレースホルダ | Zaim取引明細依存でMFのDBには家計データが無い。全キーを旧構造（12か月分・balance_view・card_reconciliation・definitions 8文字列は旧実物からの原語引用）のまま出す。app.py は `living_expenses` を参照しない（grep 実測）ため画面への影響はゼロ |
+
+上記以外のMFで取得できる値はすべて実値（例: nrk の `acquisition_price` は avg_cost_price から実値を出す）。
 
 日次運用は TSUKUMO の `~/mf-work/bin/mf-daily-sync.sh` step 3.7 が、生成 → VPS `/var/lib/zvault/` へ原子的差し替え（`.incoming-` → `install -o zvault` → `mv`）→ 当日分の `portfolio_history/YYYY-MM-DD.json` 保存までを既存の失敗カウンタ／2回連続通知の仕組みに乗せて実行する。
