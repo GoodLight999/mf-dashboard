@@ -1,0 +1,12 @@
+{
+  "captured_at": "2026-10-30T11:39:00+09:00",
+  "source": "phaseB/binance_all.json (JPY直建のみ)",
+  "prices": {
+    "BNBJPY": 112410.0,
+    "BTCJPY": 12188355.0,
+    "ETHJPY": 348612.0,
+    "SOLJPY": 15005.0,
+    "XRPJPY": 192.62,
+    "POLJPY": 13.54
+  }
+}

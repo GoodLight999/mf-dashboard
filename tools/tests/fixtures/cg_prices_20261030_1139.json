@@ -1,0 +1,19 @@
+{
+  "captured_at": "2026-10-30T11:39:00+09:00",
+  "source": "phaseB/cg_batch.json + phaseB/cg_eurc.json",
+  "prices": {
+    "bitcoin": 12172759,
+    "ethereum": 348481,
+    "binancecoin": 112457,
+    "solana": 14981.41,
+    "polygon-ecosystem-token": 13.48,
+    "avalanche-2": 1310.3,
+    "ripple": 192.5,
+    "usd-coin": 157.28,
+    "morpho": 316.46,
+    "usds": 156.88,
+    "syrupusdc": 186.9,
+    "susds": 175.31,
+    "euro-coin": 176.11
+  }
+}

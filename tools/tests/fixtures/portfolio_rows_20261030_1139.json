@@ -1,0 +1,181 @@
+{
+  "captured_at": "2026-10-30T11:39:00+09:00",
+  "source": "t_d4015227 phaseA_result.json portfolio_forms[action=/bs/portfolio/edit]",
+  "rows": [
+    {
+      "asset_id": "1912659416960729278",
+      "name": "BTC(BitL)0.00612971",
+      "value": 78343,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912671885707968946",
+      "name": "BNB(Bn)0.84181057",
+      "value": 99815,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672024187109671",
+      "name": "ETH(BitP)0.26851939",
+      "value": 99598,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672056768462953",
+      "name": "SUSDS(Zn)542.889824",
+      "value": 93753,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672594922832583",
+      "name": "SYRUPUSDC(Zn)184.91",
+      "value": 34094,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672629014135051",
+      "name": "USDC(Zn)174.507647",
+      "value": 27034,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672655513747800",
+      "name": "EURC(Zn)103.897185",
+      "value": 17924,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672681723954083",
+      "name": "BTC(BitP)0.00012516",
+      "value": 1599,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672708512972990",
+      "name": "ETH(Zn)0.0016724879",
+      "value": 607,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672736694501953",
+      "name": "POL(Zn)27.917400291",
+      "value": 394,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672766159487091",
+      "name": "BNB(Bn)0.00208146",
+      "value": 246,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672792738792170",
+      "name": "SOL(Zn)0.014247754",
+      "value": 224,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672821041955507",
+      "name": "AVAX(Zn)0.131346498",
+      "value": 180,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912672849366089812",
+      "name": "ETH(Zn)0.0003917191",
+      "value": 142,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673034615914601",
+      "name": "POL(Zn)2.52",
+      "value": 35,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673068505891562",
+      "name": "ETH(Zn)0.0000136788",
+      "value": 4,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673096398012760",
+      "name": "MORPHO(Zn)0.0072097",
+      "value": 2,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673124478878273",
+      "name": "JPY(Bn)0.70849",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673152945619521",
+      "name": "XRP(BitP)0.002818",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673181349446360",
+      "name": "USDC(Zn)0.005894",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673210743128530",
+      "name": "USDC(Zn)0.000015",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673238962406104",
+      "name": "GDOR(Zn)25",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673268662272728",
+      "name": "RISE(Zn)1000",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673299272302843",
+      "name": "SHARKDOG(Zn)1",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    },
+    {
+      "asset_id": "1912673330301764069",
+      "name": "WESTERNG(Zn)250000",
+      "value": 0,
+      "asset_subclass_id": "66",
+      "sub_account_id_hash": "0"
+    }
+  ]
+}
