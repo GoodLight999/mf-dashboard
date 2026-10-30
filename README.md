@@ -92,11 +92,11 @@ python3 -B tools/export_zvault_snapshot.py data/moneyforward.db --out data/zvaul
 
 - **対象**: group 0 の「holding_values を持つ最新 daily_snapshots」1件。金額は `holding_values.amount`（円）のみから計算。
 - **securities**: 金融機関カテゴリ「証券」の口座＝1グループ（`zaim_sec_rakuten` / `zaim_sec_sbi` / `*moomoo*` は app.py の表示名対応表に合わせる。未知の証券口座は口座名をキーにする）。「年金」カテゴリと unknown 口座の資産カテゴリ「年金」は `zaim_sec_nrk` に統合。
-- **crypto**: 金融機関カテゴリ「暗号資産・FX・貴金属」＝`ext:` 口座（Binance/BITPOINT/Zerion/BitLending。`tools/import_external_assets.py` が zaim-sync スナップショットから取込んだ値）。`quantity` キー使用。
+- **crypto**: 資産カテゴリ「暗号資産」の行（MF 本体内の手動登録。2026-10-30 以降の正本。unknown 口座に落ちるため `provider` は "-"）。旧 `ext:` 口座（金融機関カテゴリ「暗号資産・FX・貴金属」・`tools/import_external_assets.py` は同日廃止）も引き続き受け付ける。`quantity` は MF に数量列が無いため `""`（数量は名称文字列に内包）。
 - **cash**: 「銀行」の口座（＋カード/通販/電子マネーの資産行・通常0円）。
 - **points**: 資産カテゴリ「ポイント・マイル」の行。
 - **liabilities**: `type='liability'` の全行を計上（Zaim 時代の調整用/メモ行は MF に存在しないため `included_in_net` は常に true）。
-- **検算内蔵**: 未分類の資産行があれば生成せず落ちる／`net_total` ＝ Σ資産−Σ負債 ＝ net_breakdown 合計／各セクション total ＝ 保有行合計／同日の `asset_history.total_assets` と突合。不一致時は stderr 1 行＋exit 1。
+- **検算内蔵**: 未分類の資産行があれば生成せず落ちる／`net_total` ＝ Σ資産−Σ負債 ＝ net_breakdown 合計／各セクション total ＝ 保有行合計／同日の `asset_history.total_assets` と突合（MF公式履歴値は未丸め内部値のため丸め済み明細合計と MF 自身のページ間でも数円〜十数円ずれる → 許容差 50円・差は meta `asset_history_delta` に記録。構造的エラーは45万円規模で検知）。超過時は stderr 1 行＋exit 1。
 - **スキーマ契約検証（キー差分0の自動保証）**: 生成のたびに出力JSONの全スキーマパス（配列は `[]` 正規化・型名の集合込み）を基準 `tools/zvault_snapshot_schema.json`（旧Zaim実物 `/var/lib/zvault/portfolio_snapshot.json.zaim-final-20261029` から `tools/gen_zvault_schema_baseline.py` で生成・2026-10-30時点で201パス・値は含まない）と突合し、欠落/追加/型差が1つでもあれば stderr 1 行＋exit 1 で落ちる。基準を作り直すときだけジェネレータを実物に再実行し、差分をレビューで明示する。
 
 暫定値（provisional）— 旧キー契約を維持するための埋め値。MF の DB に対応データが無い項目。キーは消さず旧と同じ型で埋める（捏造しない。「値なし」を型が合う中立値で表現）:

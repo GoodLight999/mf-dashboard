@@ -50,10 +50,12 @@ stderr 1 行 + exit 1 で落ちる (出力ファイルは書かない)。
      (Zaim スナップショットと同じく amount・価格系は文字列で出す)。
    - 旧キー契約で必須だが MF に実値が無いものは空文字 "" で出す (下表)。
 2. crypto (暗号資産):
-   - 金融機関カテゴリ「暗号資産・FX・貴金属」(ext: 口座 = Binance/BITPOINT/Zerion/
-     BitLending。tools/import_external_assets.py が zaim-sync スナップショットから
-     取込んだ値) → provider=口座の金融機関名小文字 / symbol=holdings.name /
-     jpy_value=amount / quantity=quantity。
+   - 資産カテゴリ「暗号資産」の行 (MF 本体内の手動登録。2026-10-30 以降の正本。
+     unknown 口座に落ちるため provider は口座名 "-" の小文字) と、金融機関カテゴリ
+     「暗号資産・FX・貴金属」(旧 ext: 口座 = Binance/BITPOINT/Zerion/BitLending。
+     tools/import_external_assets.py は廃止・t_cfe76fd7) の両方を受け止める
+     → provider=口座名小文字 / symbol=holdings.name / jpy_value=amount /
+     quantity=quantity (MF手動登録は数量列が無く ""・下記暫定値表)。
    - MF には earn 区分の列が無いため earn_type は全行 "spot" (app.py の
      h.get('earn_type','spot') の省略時表示と同一文字列で、画面は変わらない)、
      apy/position_id は "" (app.py は参照しない)。0 円行も Zaim 時代同様に残す。
@@ -83,6 +85,9 @@ MF の DB に対応データが無い項目。キーは消さず、旧と同じ�
       画面表示は従来(キー省略時)と1文字も変わらない。
   crypto.holdings[].apy                   ""      MFに項目が無い (app.py 未参照)。
   crypto.holdings[].position_id           ""      同上。
+  crypto.holdings[].quantity              ""      MF手動登録の暗号資産に数量列が無い
+      (quantity NULL → amount キー不付・KeyError実測 2026-10-30)。数量は名称文字列
+      (例 BTC(BitL)0.00612971) に内包される。実値があれば (旧 ext: 取込値) そちら。
   securities.zaim_sec_moomoo.holdings[].amount      ""  MFに口数が無い。
       app.py:940 は amount が None/""/"1" のとき口数非表示のため画面は不変。
   securities.zaim_sec_nrk.holdings[].amount         ""  同上。
@@ -99,8 +104,11 @@ MF の DB に対応データが無い項目。キーは消さず、旧と同じ�
    b. net_total == Σ資産行 − Σ負債行 == net_breakdown 合計
    c. 各セクション total == その保有行合計
    d. スナップショット日と同じ日付の asset_history.total_assets があれば
-      Σ資産行と一致すること (import_external_assets.py が当日行を hv 集計で
-      上書き同期するため同日なら一致する。無い日は案内のみでスキップ)
+      Σ資産行と差が MF_AGG_DELTA_TOLERANCE (50円) 以内であること。MF公式履歴値は
+      未丸め内部値のため丸め済み明細合計と MF 自身のページ間でも数円〜十数円違う
+      (実測 2026-10-30: 履歴 6,711,791 / 明細合計 6,711,785・差6円)。差は meta の
+      asset_history_delta に記録。構造的エラー (欠落・二重計上) は45万円規模で検知。
+      無い日は案内のみでスキップ)
    e. スキーマ契約: 出力の全パス/型 == 基準 201 パス (上記)
 """
 
@@ -118,6 +126,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.path.join(REPO_ROOT, "data", "moneyforward.db")
 DEFAULT_GROUP = "0"
 RULE_VERSION = "moneyforward-networth-rules-v1"
+# MF公式履歴値 (bs/history) と保有明細行合計の許容差 (円)。MFは未丸め内部値で
+# 履歴を出すため、丸め済み明細の合計と MF 自身のページ間でも数円〜十数円違う
+# (実測 2026-10-30: bs/history 6,711,791 / portfolio資産総額行 6,711,784 / 明細合計
+# 6,711,785)。構造的エラー (暗号資産の欠落・二重計上) は45万円規模で検知できる。
+MF_AGG_DELTA_TOLERANCE = 50
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_BASELINE_PATH = os.path.join(TOOLS_DIR, "zvault_snapshot_schema.json")
 
@@ -458,8 +471,10 @@ def build_snapshot(conn: sqlite3.Connection, group_id: str) -> tuple[dict, dict]
             assets_total += amount
             e = {"provider": r["account"].lower()}  # 金融機関名=口座名 (Binance 等) の小文字
             e.update(holding_entry(r))
-            # crypto のみ quantity キー (Zaim スナップショット/app.py の参照キーに合わせる)
-            e["quantity"] = e.pop("amount")
+            # crypto のみ quantity キー (Zaim スナップショット/app.py の参照キーに合わせる)。
+            # MF 本体内の手動登録暗号資産には数量列が無い (quantity NULL → holding_entry が
+            # amount キーを付けない) ため、契約維持の空文字で出す (数量は名称に内包・t_cfe76fd7)。
+            e["quantity"] = e.pop("amount", "")
             # 旧キー契約: MF に列が無い区分メタはプレースホルダで必ず出す
             # (earn_type は app.py の省略時表示 'spot' と同一文字列 → 画面不変)
             e["earn_type"] = CRYPTO_EARN_TYPE_PLACEHOLDER
@@ -527,15 +542,21 @@ def build_snapshot(conn: sqlite3.Connection, group_id: str) -> tuple[dict, dict]
     if lia_total != lia_net:
         raise CheckError(f"負債の計上外行が存在 (total {lia_total} != 計上 {lia_net})")
 
-    # MF 側の総資産 (asset_history 同日行) との突合
+    # MF 側の総資産 (asset_history 同日行) との突合。
+    # 公式履歴値は未丸め内部値で、丸め済み保有行の合計とは MF 自身のページ間でも
+    # 数円〜十数円ずれる → 許容差内なら OK とし、差を meta に記録する (実測差 6円)。
     hist = conn.execute(
         "SELECT date, total_assets FROM asset_history WHERE group_id=? ORDER BY date DESC LIMIT 3",
         (group_id,)).fetchall()
     same_day = next((h for h in hist if h["date"] == snap["date"]), None)
-    if same_day is not None and int(same_day["total_assets"]) != assets_total:
-        raise CheckError(
-            f"MF総資産不一致: asset_history[{snap['date']}]={same_day['total_assets']} "
-            f"!= holding_values集計 {assets_total}")
+    asset_history_delta = None
+    if same_day is not None:
+        asset_history_delta = int(same_day["total_assets"]) - assets_total
+        if abs(asset_history_delta) > MF_AGG_DELTA_TOLERANCE:
+            raise CheckError(
+                f"MF総資産不一致: asset_history[{snap['date']}]={same_day['total_assets']} "
+                f"!= holding_values集計 {assets_total} "
+                f"(差 {asset_history_delta:+d}円 > 許容 {MF_AGG_DELTA_TOLERANCE}円)")
 
     gen = f'{snap["updated_at"]}'  # スナップショット鮮度 (MF クローラ UTC ISO)
     now_jst = datetime.now(timezone.utc).astimezone().replace(microsecond=0).isoformat()
@@ -567,8 +588,8 @@ def build_snapshot(conn: sqlite3.Connection, group_id: str) -> tuple[dict, dict]
             "net_total": "moneyforward-networth-rules-v1: securities + crypto + cash + points "
                          "- real liabilities (holding_values.amount 円基準)",
             "cash": "MF 銀行/カード/通販/電子マネー・プリペイド カテゴリの資産行 (口座名単位)",
-            "crypto": "ext: 口座 (Binance/BITPOINT/Zerion/BitLending) の保有 "
-                      "(import_external_assets.py 取込値)",
+            "crypto": "資産カテゴリ「暗号資産」の保有 (MF 本体内の手動登録・"
+                      "2026-10-30 以降の正本。旧 ext: 取込経路は同日廃止)",
             "points": "ポイント・マイル カテゴリの資産行",
             "liabilities": "MF 負債明細 (type=liability) の全行を計上。"
                            "Zaim 時代の調整用/メモ行は存在しないため included_in_net は常に true",
@@ -584,7 +605,9 @@ def build_snapshot(conn: sqlite3.Connection, group_id: str) -> tuple[dict, dict]
 
     meta = {"snapshot_date": snap["date"], "snapshot_id": snap["id"],
             "assets_total": assets_total, "liab_total": liab_total,
-            "asset_history_check": ("ok" if same_day is not None else "no-same-day-row"),
+            "asset_history_check": ("ok(delta=%+d)" % asset_history_delta
+                                    if asset_history_delta is not None else "no-same-day-row"),
+            "asset_history_delta": asset_history_delta,
             "schema_paths": schema_path_count}
     return snapshot, meta
 

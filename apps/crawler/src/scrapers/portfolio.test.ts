@@ -387,6 +387,19 @@ describe("parseDepositPortfolioItem", () => {
   test("名前が空の行は無視する", () => {
     expect(parseDepositPortfolioItem("預金・現金", " ", "Institution A", "1,234")).toBeNull();
   });
+
+  // MF 本体内の手動登録暗号資産 (table-crpt) は口座リンクを持たない。
+  // 口座不明行は unknown 口座へ fallback するため、accountMfId 無しで
+  // 「暗号資産」type のまま item が作られることを保証する (t_cfe76fd7)。
+  test("口座リンク無しの手動暗号資産行を「暗号資産」typeで作る", () => {
+    const item = parseDepositPortfolioItem("暗号資産", "BTC(BitL)0.00612971", "なし", "78,343円");
+    expect(item).toEqual({
+      name: "BTC(BitL)0.00612971",
+      type: "暗号資産",
+      institution: "なし",
+      balance: 78343,
+    });
+  });
 });
 
 describe("isPointCategory", () => {

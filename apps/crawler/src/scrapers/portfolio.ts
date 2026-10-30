@@ -193,6 +193,33 @@ async function parseDeposits(page: Page): Promise<PortfolioItem[]> {
       if (item) items.push(item);
     }
   }
+
+  // 暗号資産セクションは専用クラス table-crpt で描かれる (列構成は table-depo と同一:
+  // 種類・名称/残高/保有金融機関)。.table-depo だけ見ていると MF 本体内 (手動登録)
+  // の暗号資産が 1 行も取れず holdings から欠落する (実測 2026-10-30・t_cfe76fd7)。
+  // type を最初から「暗号資産」にするため normalizePortfolioCategories の預金再分類
+  // (口座紐付けが必須) を素通りし、口座不明行は unknown 口座へ fallback する。
+  const crptTables = page.locator("table.table-crpt");
+  const crptCount = await crptTables.count();
+  for (let t = 0; t < crptCount; t++) {
+    const table = crptTables.nth(t);
+    const headers = await table.locator("thead th").allTextContents();
+    const columns = resolveDepositColumns(headers);
+    const rows = table.locator("tbody tr");
+    const count = await rows.count();
+
+    for (let i = 0; i < count; i++) {
+      const cells = rows.nth(i).locator("td");
+      const [name, institution, balanceText, accountMfId] = await Promise.all([
+        getCellText(cells, columns.NAME),
+        getInstitutionFromCell(cells, columns.INSTITUTION),
+        getCellText(cells, columns.BALANCE, "0"),
+        getAccountMfIdFromCell(cells, columns.INSTITUTION),
+      ]);
+      const item = parseDepositPortfolioItem("暗号資産", name, institution, balanceText, accountMfId);
+      if (item) items.push(item);
+    }
+  }
   return items;
 }
 
