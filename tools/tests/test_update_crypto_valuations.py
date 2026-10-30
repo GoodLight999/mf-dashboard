@@ -1,616 +1,660 @@
 #!/usr/bin/env python3
-"""MF 手入力暗号資産 25行の評価額を毎朝 CoinGecko JPY 価格に追随させる（実行器）.
+"""`tools/update_crypto_valuations.py`（実行器）の単体テスト.
 
-計画生成は姉妹モジュール `mf_crypto_daily`（価格取得・フィルタ・±20%ガード・検証の
-純関数群・MF へ接続しない）を使い、本モジュールはその前後を担う:
+計画の純関数（`mf_crypto_daily`）は `test_mf_crypto_daily.py` が受け持つ。本ファイルは
+**実行器自身** のコードを対象にする（本体のコピーではない）:
 
-  1. GET /bs/portfolio（auth-state クッキー・ログイン操作なし）→ 編集フォーム25個を解析
-  2. 計画生成（mf_crypto_daily.build_plan — 価格欠落/ダスト/±20%/無変化のフィルタ済み）
-  3. ドライラン（既定）: 差分表示のみ・MF への非 GET は 0
-  4. --execute: 採用行だけ `POST /bs/portfolio/edit` + hidden `_method=put` で 1件ずつ更新
-     - 各件の直後に /bs/portfolio を再取得し、その行の金額が新評価額と一致することを確認
-     - 全件後に 3段検証（POST 302 / 25行の値 / 資産総額の増分 / 非GET数==書込数）
-  5. ガード: ±20% 超の行は書かず Telegram 通知。価格欠落行は前回値のまま維持。
-     更新 0件かつ通知行 0 の日は何も送らない。
+  * `/bs/portfolio` HTML 解析（編集フォーム・新規登録フォーム除外・資産総額）
+  * POST payload が `_method=put` + `user_asset_det[value]` だけ差し替え（数量は名称内で不変）
+  * 送信は `POST /bs/portfolio/edit` のみ（GET 以外の宛先が他に 0 件）
+  * 各件 POST 後の再GET突合・不一致で即中止・`--limit 1`/`--limit 0`
+  * ±20% 境界（19.9% 更新 / 20.0% 更新 / 20.1% 停止＋通知）
+  * 価格欠落は前回値維持・更新 0 件の日は通知しない
+  * `--execute` と `--rows-json`（古い行データ）の併用拒否
 
-設計: kanban t_d4015227 添付 `design_daily_crypto_update.md`（実装カード t_f268c97c）。
-標準ライブラリのみ。`--guard-test` は MF に一切接続しないオフライン試験モード。
-authenticity_token はメモリ内で使うだけで、ログ/JSON には決して書かない。
-
-使い方::
-
-    # ドライラン（既定・送信なし・差分だけ表示）
-    python3 -B tools/update_crypto_valuations.py
-
-    # 実更新（要: 事前承認。cron では flag ファイル存在時のみ --execute になる）
-    python3 -B tools/update_crypto_valuations.py --execute
-
-    # ガード試験（オフライン・BTC価格を2.5倍に潰して ±20% ガードを発火させる）
-    python3 -B tools/update_crypto_valuations.py --guard-test --send-notify
+ネットワークは一切使わない（`urlopen` / `build_opener` を偽 MF に差し替える）.
 """
 
 from __future__ import annotations
 
 import argparse
+import html as html_mod
+import io
 import json
 import pathlib
-import re
 import shlex
-import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
-import urllib.request
-from datetime import datetime, timedelta, timezone
-from html.parser import HTMLParser
 
-TOOLS_DIR = pathlib.Path(__file__).resolve().parent
+import pytest
+
+TOOLS_DIR = pathlib.Path(__file__).resolve().parents[1]
+FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(TOOLS_DIR))
 
 import mf_crypto_daily as daily  # noqa: E402
+import update_crypto_valuations as u  # noqa: E402
 
-VERSION = "1.0.0"
-JST = timezone(timedelta(hours=9))
+MF_BASE = "https://mizuho.x.moneyforward.com/bs/portfolio"
+EDIT_URL = MF_BASE + "/edit"
 
-DEFAULT_MF_URL = "https://mizuho.x.moneyforward.com/bs/portfolio"
-DEFAULT_AUTH_STATE = pathlib.Path.home() / "mf-work/mf-dashboard/data/auth-state.json"
-DEFAULT_NOTIFY_CMD = "ssh root@100.110.37.47 python3 /root/mf-notify-telegram.py"
-USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) mf-dashboard-update-crypto-valuations/"
-    f"{VERSION}"
-)
-PAGE_TOTAL_RE = re.compile(r"資産総額：\s*([0-9,]+)\s*円")
+#: 通知関数の実体（autouse フィクスチャが差し替える前の本物・通知の単体テスト専用）
+REAL_SEND_NOTIFICATION = u.send_notification
 
-
-class MFPageError(RuntimeError):
-    """/bs/portfolio の解析に失敗（編集フォームが無い等）."""
-
-
-class MFRequestError(RuntimeError):
-    """MF へのリクエストが期待した応答にならない."""
+ROWS_FIXTURE = FIXTURES / "portfolio_rows_20261030_1139.json"
+CG_FIXTURE = FIXTURES / "cg_prices_20261030_1139.json"
+BN_FIXTURE = FIXTURES / "binance_jpy_prices_20261030_1139.json"
 
 
 # ---------------------------------------------------------------------------
-# /bs/portfolio の解析（編集フォーム25個・資産総額）
+# 実測 fixture（ネットワーク不要・決定的）
 # ---------------------------------------------------------------------------
 
 
-class _FormCollector(HTMLParser):
-    """form 要素ごとに input の name→value を集める（属性順序は不問）."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.forms: list[dict] = []
-        self._current: dict | None = None
-
-    @staticmethod
-    def _attrs(attrs) -> dict:
-        return {key: (value if value is not None else "") for key, value in attrs}
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag == "form":
-            meta = self._attrs(attrs)
-            self._current = {"action": meta.get("action", ""), "fields": {}}
-        elif tag == "input" and self._current is not None:
-            meta = self._attrs(attrs)
-            name = meta.get("name")
-            if name:
-                self._current["fields"][name] = meta.get("value", "")
-
-    handle_startendtag = handle_starttag  # <input ... /> も同一経路
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form" and self._current is not None:
-            self.forms.append(self._current)
-            self._current = None
+def fixture_rows() -> list[dict]:
+    return daily.load_rows(ROWS_FIXTURE)
 
 
-def parse_portfolio(html: str) -> dict:
-    """/bs/portfolio HTML → {rows, forms_by_id, page_total, form_count}.
-
-    rows は plan 用の最小項目 {asset_id, name, value}。forms_by_id は実更新用の
-    全フィールド（authenticity_token を含む・**JSON に書かずメモリで消費**）。
-    `user_asset_det[id]` が空のフォーム＝新規登録用（同ID重複在住・実測）は除外。
-    """
-    collector = _FormCollector()
-    collector.feed(html)
-    rows: list[dict] = []
-    forms_by_id: dict[str, dict] = {}
-    form_count = 0
-    for form in collector.forms:
-        if form["action"] != "/bs/portfolio/edit":
-            continue
-        form_count += 1
-        asset_id = form["fields"].get("user_asset_det[id]", "")
-        if not asset_id:
-            continue
-        rows.append({
-            "asset_id": asset_id,
-            "name": form["fields"].get("user_asset_det[name]", ""),
-            "value": int(form["fields"].get("user_asset_det[value]") or 0),
-        })
-        forms_by_id[asset_id] = form["fields"]
-    if not rows:
-        raise MFPageError("no /bs/portfolio/edit forms with asset id")
-    match = PAGE_TOTAL_RE.search(html)
-    page_total = int(match.group(1).replace(",", "")) if match else None
-    return {"rows": rows, "forms_by_id": forms_by_id,
-            "page_total": page_total, "form_count": form_count}
+def fixture_prices() -> dict[str, float]:
+    return daily.cg_ids_to_symbols(daily.load_prices([CG_FIXTURE]))
 
 
-# ---------------------------------------------------------------------------
-# MF クライアント（クッキーは auth-state.json から・値は決して出力しない）
-# ---------------------------------------------------------------------------
-
-
-class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """302 を追わず HTTPError(302) として返す（成功の証跡を残すため）."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
-        return None
-
-
-class MFClient:
-    """auth-state.json（playwright storageState）のクッキーで /bs/portfolio を叩く."""
-
-    def __init__(self, auth_state_path: pathlib.Path, base_url: str,
-                 log: list[dict] | None = None) -> None:
-        state = json.loads(pathlib.Path(auth_state_path).read_text(encoding="utf-8"))
-        pairs = [
-            f"{c['name']}={c['value']}"
-            for c in state.get("cookies", [])
-            if "moneyforward" in str(c.get("domain", ""))
-        ]
-        if not pairs:
-            raise MFRequestError(f"no moneyforward cookies in {auth_state_path}")
-        self._cookie_header = "; ".join(pairs)
-        self._portfolio_url = base_url
-        self._edit_url = base_url.rstrip("/") + "/edit"
-        self._host = urllib.parse.urlsplit(base_url).hostname or ""
-        self.log = log if log is not None else []
-
-    def _record(self, method: str, url: str, status: int | None) -> None:
-        parts = urllib.parse.urlsplit(url)
-        self.log.append({
-            "ts": datetime.now(JST).isoformat(timespec="seconds"),
-            "method": method, "host": self._host, "path": parts.path,
-            "query": parts.query, "status": status,
-        })
-
-    def get_html(self) -> str:
-        req = urllib.request.Request(self._portfolio_url, headers={
-            "User-Agent": USER_AGENT,
-            "Cookie": self._cookie_header,
-            "Accept": "text/html,application/xhtml+xml",
-            "Referer": self._portfolio_url,
-        })
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                body = resp.read().decode("utf-8", "replace")
-                self._record("GET", self._portfolio_url, resp.status)
-                return body
-        except urllib.error.HTTPError as exc:
-            self._record("GET", self._portfolio_url, exc.code)
-            raise MFRequestError(f"GET /bs/portfolio -> HTTP {exc.code}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
-            self._record("GET", self._portfolio_url, None)
-            raise MFRequestError(f"GET /bs/portfolio failed: {exc!r}") from exc
-
-    def get_portfolio(self) -> dict:
-        return parse_portfolio(self.get_html())
-
-    def put_asset_value(self, fields: dict, new_value: int) -> int:
-        """編集フォームを serialize し `user_asset_det[value]` だけ差し替えて POST.
-
-        項目順・名称・entried_price/entried_at は原形維持（数量は名称文字列に
-        埋め込みなので触らない）。期待応答は 302。
-        """
-        payload_pairs = [
-            (name, str(new_value) if name == "user_asset_det[value]" else value)
-            for name, value in fields.items()
-        ]
-        data = urllib.parse.urlencode(payload_pairs).encode("utf-8")
-        req = urllib.request.Request(self._edit_url, data=data, headers={
-            "User-Agent": USER_AGENT,
-            "Cookie": self._cookie_header,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": self._portfolio_url,
-        })
-        opener = urllib.request.build_opener(NoRedirectHandler())
-        try:
-            resp = opener.open(req, timeout=30)
-            status = resp.status
-            resp.read()
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            exc.read()
-        except (urllib.error.URLError, TimeoutError) as exc:
-            self._record("POST", self._edit_url, None)
-            raise MFRequestError(f"POST /bs/portfolio/edit failed: {exc!r}") from exc
-        self._record("POST", self._edit_url, status)
-        return status
-
-
-# ---------------------------------------------------------------------------
-# 通知（既存の Telegram リレーに合流・失敗しても本処理は落とさない）
-# ---------------------------------------------------------------------------
-
-
-def guard_message(row: dict) -> str:
-    pct = row.get("delta_pct")
-    pct_text = f"{pct:+.1f}%" if isinstance(pct, (int, float)) else "?"
-    return (
-        f"[MF暗号資産] ±20%ガード発動・更新スキップ: {row['name']} "
-        f"{row['old_value']:,}→{row['new_value']:,}円 ({pct_text})"
+def fixture_plan(rows: list[dict] | None = None,
+                 prices: dict[str, float] | None = None) -> dict:
+    rows = fixture_rows() if rows is None else rows
+    prices = fixture_prices() if prices is None else prices
+    binance = daily.load_binance_prices(BN_FIXTURE)
+    return daily.build_plan(
+        rows, prices, daily.cross_check(prices, binance),
+        generated_at="2026-10-30T11:39:00+09:00",
+        sanity=daily.global_sanity(prices, binance),
     )
 
 
-def summary_message(summary: dict, mode: str) -> str:
-    return (
-        f"[MF暗号資産] 評価額更新完了({mode}): {summary['adopted_rows']}件 "
-        f"Δ{summary['delta_adopted']:+,}円 "
-        f"({summary['old_total_adopted']:,}→{summary['new_total_adopted']:,}円) 検証OK"
-    )
-
-
-def send_notification(notify_cmd: str, message: str, enabled: bool) -> str:
-    """enabled=False なら送らず標準出力へ（ドライランは常に送らない）.
-
-    実装メモ（2026-10-30 実測・rc=2 で2度失敗した経緯）: ssh は引数を空白連結して
-    **リモートシェル**に渡す。よって (a) ローカルで shlex.quote してもローカルシェルに
-    剥がれ、(b) 生文字列は `(+13.8%)` 等の括弧でリモートの構文エラーになる。
-    正解は「ローカルシェルを使わない引数リスト形式 + 最終引数を shlex.quote 済みに
-    する」——quote がリモートシェルで解釈され、スクリプトには 1 引数として届く
-    （mf-daily-sync.sh の `printf %q` と同じ型）。
-    """
-    if not enabled:
-        print(f"[notify:skipped-dry] {message}")
-        return "skipped"
-    argv = shlex.split(notify_cmd) + [shlex.quote(message)]
-    try:
-        proc = subprocess.run(argv, check=False, timeout=60,
-                              capture_output=True, text=True)
-        if proc.returncode != 0:
-            err = (proc.stderr or "").strip().splitlines()[-1:]
-            print(f"[notify:failed rc={proc.returncode} {err}] {message}",
-                  file=sys.stderr)
-            return "failed"
-        print(f"[notify:sent] {message}")
-        return "sent"
-    except (subprocess.SubprocessError, OSError) as exc:
-        print(f"[notify:error {exc!r}] {message}", file=sys.stderr)
-        return "failed"
+def adopted_rows(plan: dict) -> list[dict]:
+    return [r for r in plan["rows"] if r["adopted"]]
 
 
 # ---------------------------------------------------------------------------
-# ガード試験（オフライン・MF に接続しない）
+# 偽 MF（GET=HTML / POST=302 で値を書き換える・全リクエスト記録）
 # ---------------------------------------------------------------------------
 
 
-def run_guard_test(poison_symbol: str, poison_factor: float,
-                   fixtures_dir: pathlib.Path | None = None) -> dict:
-    """1銘柄の価格を意図的に壊し、±20%ガードと価格欠落スキップを発火させる."""
-    fix = fixtures_dir or (TOOLS_DIR / "tests" / "fixtures")
-    rows = daily.load_rows(fix / "portfolio_rows_20261030_1139.json")
-    cg_fixture = str(fix / "cg_prices_20261030_1139.json")
-    binance_fixture = str(fix / "binance_jpy_prices_20261030_1139.json")
-    prices = daily.cg_ids_to_symbols(daily.load_prices([cg_fixture]))
-    binance = daily.load_binance_prices(binance_fixture)
-    if poison_symbol not in prices:
-        raise SystemExit(f"--poison-symbol {poison_symbol} が価格fixtureに無い")
-    prices[poison_symbol] = prices[poison_symbol] * poison_factor
-    binance.pop(poison_symbol, None)  # 交差検証に誤って欠落扱いされないよう外す
-    dropped = next(s for s in ("SUSDS", "USDS", "AVAX") if s in prices)
-    del prices[dropped]  # 価格欠落→前回値維持 の実測用に 1 銘柄を落とす
-    # （SUSDS は更新候補行 SUSDS(Zn)542.889824 が実在するので、
-    #   「取得できれば更新される行が欠落で hold される」デモになる）
-    cross = daily.cross_check(prices, binance)
-    sanity = daily.global_sanity(prices, binance)
-    plan = daily.build_plan(rows, prices, cross, sanity=sanity)
-    plan["poison_note"] = f"{poison_symbol} price x{poison_factor}"
-    plan["prices_jpy"] = dict(sorted(prices.items()))
-    guard_rows = [r for r in plan["rows"] if r["skip_reason"] == "change_gt_20pct"]
-    if not guard_rows:
-        raise SystemExit("guard test failed: ±20% row did not trip")
-    return {
-        "mode": "guard_test",
-        "poison_symbol": poison_symbol,
-        "poison_factor": poison_factor,
-        "dropped_symbol_for_price_missing": dropped,
-        "guard_rows": guard_rows,
-        "price_missing_rows": [r["name"] for r in plan["rows"]
-                               if r["skip_reason"] == "price_missing"],
-        "notifications": plan["notifications"],
-        "summary": plan["summary"],
-        "plan": plan,
+def form_html(row: dict, idx: int) -> str:
+    esc = html_mod.escape
+    fields = {
+        "_method": "put",
+        "authenticity_token": f"tok{idx}",
+        "user_asset_det[id]": str(row["asset_id"]),
+        "user_asset_det[name]": str(row["name"]),
+        "user_asset_det[value]": str(row["value"]),
+        "user_asset_det[asset_subclass_id]": "66",
+        "user_asset_det[sub_account_id_hash]": "0",
+        "user_asset_det[entried_at]": "2023-04-01",
     }
-
-
-# ---------------------------------------------------------------------------
-# メイン
-# ---------------------------------------------------------------------------
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="MF暗号資産25行の評価額追随（既定はドライラン・--executeで実更新）"
+    inputs = "".join(
+        f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">'
+        for k, v in fields.items()
     )
-    parser.add_argument("--auth-state", default=str(DEFAULT_AUTH_STATE),
-                        help="playwright storageState（クッキー取得元・値は出力しない）")
-    parser.add_argument("--mf-url", default=DEFAULT_MF_URL)
-    parser.add_argument("--out", default=None,
-                        help="計画JSONの出力先（既定: <repo>/data/crypto-update/）")
-    parser.add_argument("--rows-json", default=None,
-                        help="行データをこの JSON から読む（MF GET をしない・--execute と併用不可）")
-    parser.add_argument("--prices-json", action="append", default=None, metavar="PATH",
-                        help="価格 fixture（CG id キー）を使う（オフライン/試験）")
-    parser.add_argument("--binance-json", default=None,
-                        help="Binance 価格 fixture（オフライン/試験）")
-    parser.add_argument("--no-cross-check", action="store_true")
-    parser.add_argument("--execute", action="store_true",
-                        help="採用行を実更新する（未指定はドライラン・送信なし）")
-    parser.add_argument("--limit", type=int, default=None, metavar="N",
-                        help="--execute 時に採用行の先頭 N 件だけ更新する（実行順『1件→全件』用）")
-    parser.add_argument("--notify-cmd", default=DEFAULT_NOTIFY_CMD,
-                        help="Telegram 通知コマンド（メッセージを最終引数に付けて実行）")
-    parser.add_argument("--send-notify", action="store_true",
-                        help="ドライラン/試験モードでも通知を実際に送る（execute では常に送る）")
-    parser.add_argument("--guard-test", action="store_true",
-                        help="オフラインのガード発火試験（MF 接続なし）")
-    parser.add_argument("--poison-symbol", default="BTC")
-    parser.add_argument("--poison-factor", type=float, default=2.5)
-    parser.add_argument("--min-post-interval", type=float, default=1.5)
-    parser.add_argument("--fixtures-dir", default=None)
-    parser.add_argument("--quiet", action="store_true")
-    return parser
+    return f'<form action="/bs/portfolio/edit" method="post" id="edit-{idx}">{inputs}</form>'
 
 
-def print_plan_table(plan: dict) -> None:
-    print(f"{'行':<28} {'旧値':>10} {'新値':>10} {'Δ%':>8}  判定")
-    for r in plan["rows"]:
-        new = "-" if r["new_value"] is None else f"{r['new_value']:,}"
-        pct = "-" if r["delta_pct"] is None else f"{r['delta_pct']:+.2f}%"
-        verdict = "更新" if r["adopted"] else (r["skip_reason"] or "skip")
-        print(f"{r['name']:<28} {r['old_value']:>10,} {new:>10} {pct:>8}  {verdict}")
-    s = plan["summary"]
-    print(
-        f"採用 {s['adopted_rows']}/{s['rows_total']} 行・"
-        f"Δ{s['delta_adopted']:+,}円・ガード発動 {s['guard_triggered_rows']} 行・"
-        f"スキップ内訳 {s['skip_reasons']}"
-    )
+class _Resp:
+    def __init__(self, body: bytes, status: int) -> None:
+        self._body = body
+        self.status = status
+
+    def read(self, *_args) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        return False
 
 
-def load_price_inputs(args, http_log: list[dict]) -> tuple[dict, dict, dict, list[str]]:
-    """価格（CG/Binance）の取得（live または fixture）. 欠落 CG id 一覧も返す."""
-    if args.prices_json:
-        cg_prices = daily.load_prices(args.prices_json)  # CG id キー
-        prices = daily.cg_ids_to_symbols(cg_prices)
-        available = set(cg_prices)
-        source = {"coingecko": {"mode": "fixture", "files": args.prices_json}}
-    else:
-        prices, raw = daily.fetch_coingecko_prices(log=http_log)
-        available = set(raw) if isinstance(raw, dict) else set()
-        source = {"coingecko": {"mode": "live", "calls": 1}}
-    if args.no_cross_check:
-        binance: dict[str, float] = {}
-        source["binance"] = {"mode": "disabled"}
-    elif args.binance_json:
-        binance = daily.load_binance_prices(args.binance_json)
-        source["binance"] = {"mode": "fixture", "file": args.binance_json}
-    else:
-        binance = daily.fetch_binance_prices(log=http_log)
-        source["binance"] = {"mode": "live", "symbols": sorted(binance)}
-    missing_ids = sorted(set(daily.COINGECKO_IDS.values()) - available)
-    return prices, binance, source, missing_ids
+class _FakeOpener:
+    """`MFClient.put_asset_value` が使う build_opener の代役（POST を記録し 302 を返す）."""
+
+    def __init__(self, mf: "FakeMF") -> None:
+        self.mf = mf
+
+    def open(self, req, timeout=None):  # noqa: ARG002 - urlopen 互換
+        url = req.full_url
+        raw = (req.data or b"").decode("utf-8")
+        pairs = urllib.parse.parse_qsl(raw, keep_blank_values=True)
+        fields = dict(pairs)
+        record = {
+            "method": req.get_method(),
+            "url": url,
+            "pairs": pairs,
+            "fields": fields,
+            "asset_id": fields.get("user_asset_det[id]"),
+            "name": fields.get("user_asset_det[name]"),
+            "value": int(fields.get("user_asset_det[value]") or 0),
+        }
+        self.mf.posts.append(record)
+        self.mf.requests.append({"method": record["method"], "url": url})
+        self.mf.events.append(("POST", record["asset_id"]))
+        if self.mf.post_status != 302:
+            raise urllib.error.HTTPError(url, self.mf.post_status, "err", None,
+                                         io.BytesIO(b""))
+        for row in self.mf.rows:
+            if row["asset_id"] == record["asset_id"]:
+                drift = (self.mf.drift_amount
+                         if self.mf.drift_asset == record["asset_id"] else 0)
+                row["value"] = record["value"] + drift
+        return _Resp(b"", 302)
 
 
-def execute_plan(args, plan: dict, client: MFClient, forms_by_id: dict[str, dict],
-                 before_rows: list[dict], page_total_before: int | None,
-                 http_log: list[dict]) -> dict:
-    """採用行を実更新し、 各件確認 + 3段検証まで行う（ガード行・欠落行には触らない）.
+class FakeMF:
+    """GET は canned HTML、POST は値を書き換えて 302 を返す偽 MF."""
 
-    ``args.limit`` が指定された場合は採用行の先頭 N 件だけを対象にする
-    （カード実行順『ドライラン → 確認 → 実更新1件 → 全件』の1件目用）。
+    def __init__(self, rows: list[dict], *, page_total_extra: int = 0,
+                 post_status: int = 302) -> None:
+        self.rows = [dict(r) for r in rows]
+        self.page_total_extra = page_total_extra
+        self.post_status = post_status
+        self.posts: list[dict] = []
+        self.gets: list[str] = []
+        self.requests: list[dict] = []
+        self.events: list[tuple[str, str | None]] = []
+        self.drift_asset: str | None = None
+        self.drift_amount = 0
+        self.auth_path: pathlib.Path | None = None
+        self.tmp: pathlib.Path | None = None
+        self.http_log: list[dict] = []
+
+    # --- HTML ---
+    def html(self) -> str:
+        forms = [form_html(r, i) for i, r in enumerate(self.rows)]
+        # 実測どおり「id が空の新規登録フォーム」と「別 action のフォーム」を混ぜる
+        new_form = ('<form action="/bs/portfolio/edit" method="post">'
+                    '<input type="hidden" name="_method" value="put">'
+                    '<input type="hidden" name="user_asset_det[id]" value=""></form>')
+        other = ('<form action="/bs/portfolio/new" method="post">'
+                 '<input type="hidden" name="user_asset_det[id]" value="x"></form>')
+        total = sum(int(r["value"]) for r in self.rows) + self.page_total_extra
+        return ("<html><body>" + "".join(forms) + new_form + other
+                + f"<p>資産総額： {total:,} 円</p></body></html>")
+
+    # --- transport ---
+    def urlopen(self, req, timeout=None):  # noqa: ARG002
+        assert req.get_method() == "GET", f"GET 以外が urlopen に来た: {req.get_method()}"
+        self.gets.append(req.full_url)
+        self.requests.append({"method": "GET", "url": req.full_url})
+        self.events.append(("GET", None))
+        return _Resp(self.html().encode("utf-8"), 200)
+
+    def build_opener(self, *_handlers):
+        return _FakeOpener(self)
+
+    def row_map(self) -> dict[str, int]:
+        return {r["asset_id"]: int(r["value"]) for r in self.rows}
+
+
+def make_fake(monkeypatch, tmp_path, rows: list[dict], **kwargs) -> FakeMF:
+    state = FakeMF(rows, **kwargs)
+    monkeypatch.setattr(u.urllib.request, "urlopen", state.urlopen)
+    monkeypatch.setattr(u.urllib.request, "build_opener", state.build_opener)
+    auth = tmp_path / "auth-state.json"
+    auth.write_text(json.dumps({"cookies": [
+        {"name": "_mf_session", "value": "dummy", "domain": ".moneyforward.com"}
+    ]}), encoding="utf-8")
+    state.auth_path = auth
+    state.tmp = tmp_path
+    state.client = u.MFClient(auth, MF_BASE, log=state.http_log)
+    return state
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path) -> FakeMF:
+    return make_fake(monkeypatch, tmp_path, fixture_rows())
+
+
+@pytest.fixture(autouse=True)
+def _isolate_telegram(monkeypatch) -> list[dict]:
+    """全テストで Telegram 実送信を殺す（既定 --notify-cmd は本番リレーを叩くため）.
+
+    送信内容を検証したいテストは `notifications` フィクスチャを使う（後勝ちで上書き）.
     """
-    adopted = [r for r in plan["rows"] if r["adopted"]]
-    limit = getattr(args, "limit", None)
-    if limit is not None:
-        adopted = adopted[:max(0, int(limit))]
-        # 検証・要約は「実行した行だけ」にスコープする（未実行の採用行は旧値のまま
-        # なので、フルプランのまま突合すると誤検知になる）
-        plan = {**plan, "rows": adopted,
-                "summary": daily.summarise(adopted, "change_gt_20pct")}
-    statuses: list[int] = []
-    per_row_checks: list[dict] = []
-    aborted: str | None = None
+    blocked: list[dict] = []
 
-    for row in adopted:
-        fields = forms_by_id.get(str(row["asset_id"]))
-        if fields is None:
-            aborted = f"form_not_found: {row['name']}"
-            break
-        status = client.put_asset_value(fields, int(row["new_value"]))
-        statuses.append(status)
-        if status != 302:
-            aborted = f"non_302 {status}: {row['name']}"
-            break
-        time.sleep(args.min_post_interval)
-        page = client.get_portfolio()
-        after_map = {r["asset_id"]: int(r["value"]) for r in page["rows"]}
-        actual = after_map.get(str(row["asset_id"]))
-        ok = actual == int(row["new_value"])
-        per_row_checks.append({"name": row["name"], "expected": row["new_value"],
-                               "actual": actual, "ok": ok})
-        if not ok:
-            aborted = (f"row_value_mismatch: {row['name']} "
-                       f"{actual}!={row['new_value']}")
-            break
+    def block(notify_cmd, message, enabled):  # noqa: ARG001
+        blocked.append({"message": message, "enabled": enabled})
+        return "blocked-in-test"
 
-    after = client.get_portfolio()
-    verification = daily.verify_all(
-        statuses=statuses, before=before_rows, after=after["rows"], plan=plan,
-        page_total_before=page_total_before or 0,
-        page_total_after=after["page_total"] or 0, http_log=http_log,
-    )
-    if limit is not None:
-        # --limit 時はページに残りの行が正しく残るため unexpected_rows は正常
-        rv = verification["checks"]["row_values"]
-        rv["problems"] = [p for p in rv["problems"]
-                          if not p.startswith("unexpected_rows")]
-        rv["ok"] = not rv["problems"]
-        verification["ok"] = all(c["ok"] for c in verification["checks"].values())
-    if aborted:
-        verification = {"ok": False, "checks": verification["checks"],
-                        "aborted": aborted}
-    return {
-        "mode": "execute",
-        "posts": statuses,
-        "aborted": aborted,
-        "per_row_checks": per_row_checks,
-        "verification": verification,
-        "executed_summary": plan["summary"],
-        "page_total_before": page_total_before,
-        "page_total_after": after["page_total"],
-    }
+    monkeypatch.setattr(u, "send_notification", block)
+    return blocked
 
 
-def guard_test_messages(result: dict) -> list[str]:
-    return [guard_message(row) for row in result["guard_rows"]]
+@pytest.fixture
+def notifications(monkeypatch) -> list[dict]:
+    """`send_notification` を差し替えて送信内容を記録する（実送信しない）."""
+    sent: list[dict] = []
+
+    def record(notify_cmd, message, enabled):  # noqa: ARG001
+        sent.append({"message": message, "enabled": enabled})
+        return "sent" if enabled else "skipped"
+
+    monkeypatch.setattr(u, "send_notification", record)
+    return sent
 
 
-def default_out_path(out: str | None, tag: str = "plan") -> pathlib.Path:
-    if out:
-        return pathlib.Path(out)
-    stamp = datetime.now(JST).strftime("%Y%m%d-%H%M%S")
-    base = TOOLS_DIR.parent / "data" / "crypto-update"
-    base.mkdir(parents=True, exist_ok=True)
-    return base / f"{tag}-{stamp}.json"
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    http_log: list[dict] = []
-
-    # ---- ガード試験（オフライン・MF 接続なし）----
-    if args.guard_test:
-        if args.execute:
-            print("--guard-test と --execute は併用不可", file=sys.stderr)
-            return 2
-        result = run_guard_test(args.poison_symbol, args.poison_factor,
-                                pathlib.Path(args.fixtures_dir)
-                                if args.fixtures_dir else None)
-        print(f"ガード試験: {result['poison_symbol']} 価格×{result['poison_factor']} → "
-              f"ガード発動 {len(result['guard_rows'])} 行・"
-              f"価格欠落スキップ {len(result['price_missing_rows'])} 行")
-        for msg in guard_test_messages(result):
-            print("  " + msg)
-            send_notification(args.notify_cmd, msg, enabled=args.send_notify)
-        print(f"価格欠落で前回値維持: {result['price_missing_rows']}")
-        out = default_out_path(args.out, "guardtest")
-        daily.write_json(out, result["plan"])
-        print(f"計画JSON: {out}")
-        return 0
-
-    # ---- 行データ（live GET または fixture）----
-    if args.execute and args.rows_json:
-        print("--execute は古い行データと併用不可（必ず live GET する）", file=sys.stderr)
-        return 2
-    client: MFClient | None = None
-    try:
-        if args.rows_json:
-            rows = daily.load_rows(args.rows_json)
-            page = {"page_total": None, "forms_by_id": {},
-                    "source": str(args.rows_json)}
-        else:
-            client = MFClient(pathlib.Path(args.auth_state), args.mf_url,
-                              log=http_log)
-            page = client.get_portfolio()
-            page["source"] = "live:/bs/portfolio"
-            rows = page["rows"]
-    except (MFRequestError, MFPageError) as exc:
-        print(f"MF行データの取得に失敗: {exc!r}", file=sys.stderr)
-        return 2
-
-    # ---- 価格と計画 ----
-    try:
-        prices, binance, source, missing_ids = load_price_inputs(args, http_log)
-    except Exception as exc:  # noqa: BLE001
-        print(f"価格取得に失敗: {exc!r}", file=sys.stderr)
-        return 2
-    cross = daily.cross_check(prices, binance)
-    sanity = daily.global_sanity(prices, binance)
-    plan = daily.build_plan(rows, prices, cross, sanity=sanity)
-    plan["price_source"] = source
-    plan["coingecko_missing_ids"] = missing_ids
-    plan["rows_source"] = page["source"]
-    plan["prices_jpy"] = dict(sorted(prices.items()))
-    plan["binance_jpy"] = dict(sorted(binance.items()))
-    plan["http_requests"] = http_log
-    plan["http_request_count"] = len(http_log)
-    plan["mf_request_count"] = sum(
-        1 for e in http_log if "moneyforward" in str(e.get("host", "")))
-    plan["mf_non_get_count"] = sum(
-        1 for e in http_log if "moneyforward" in str(e.get("host", ""))
-        and str(e.get("method", "")).upper() != "GET")
-
-    if not args.quiet:
-        print(f"モード: {'execute' if args.execute else 'dry-run'}・"
-              f"行ソース: {page['source']}")
-        print_plan_table(plan)
-
-    out = default_out_path(args.out)
-    daily.write_json(out, plan)
-
-    # ---- 全体 sanity（BTC 乖離 > ±5%）→ 当日は全更新中止＋通知 ----
-    if not sanity.get("ok", True):
-        msg = (f"[MF暗号資産] 当日の全更新を中止: "
-               f"BTC CG/Binance 乖離 {sanity.get('btc_deviation_pct')}% "
-               f"(許容 {sanity.get('tolerance_pct')}%)")
-        send_notification(args.notify_cmd, msg,
-                          enabled=args.execute or args.send_notify)
-        print(msg, file=sys.stderr)
-        return 3
-
-    # ---- ±20% ガード行: 書かず通知 ----
-    for row in [r for r in plan["rows"] if r["notify"]]:
-        send_notification(args.notify_cmd, guard_message(row),
-                          enabled=args.execute or args.send_notify)
-
-    if not args.execute:
-        s = plan["summary"]
-        print(f"ドライラン完了（送信なし・MF非GET={plan['mf_non_get_count']}）: "
-              f"採用 {s['adopted_rows']} 行・Δ{s['delta_adopted']:+,}円・計画JSON {out}")
-        return 0
-
-    # ---- 実更新（--execute・client は live GET 済みであることを保証済み）----
-    assert client is not None
-    result = execute_plan(args, plan, client, page["forms_by_id"], rows,
-                          page.get("page_total"), http_log)
-    plan["execution"] = result
-    daily.write_json(out, plan)
-
-    if result["aborted"] or not result["verification"]["ok"]:
-        msg = (f"[MF暗号資産] 更新を中止: {result['aborted'] or '検証不一致'} "
-               f"({len(result['posts'])}件POST後・以後の行は前回値維持)")
-        send_notification(args.notify_cmd, msg, enabled=True)
-        print(msg, file=sys.stderr)
-        return 4
-
-    if plan["summary"]["adopted_rows"] > 0:
-        send_notification(args.notify_cmd,
-                          summary_message(result["executed_summary"], "execute"),
-                          enabled=True)
+def run_main(fake: FakeMF, extra=(), *, prices=None, binance=BN_FIXTURE) -> int:
+    argv = ["--mf-url", MF_BASE, "--auth-state", str(fake.auth_path),
+            "--prices-json", str(prices or CG_FIXTURE)]
+    if binance is not None:
+        argv += ["--binance-json", str(binance)]
     else:
-        print("更新 0 件・通知行 0 → 何も送らない（仕様通り）")
-    if not args.quiet:
-        checks = result["verification"]["checks"]
-        print(f"検証: post={checks['post_statuses']['ok']} "
-              f"rows={checks['row_values']['ok']} "
-              f"total={checks['total_delta']['ok']} "
-              f"write_count={checks['write_count']['ok']}・計画JSON {out}")
-    return 0
+        argv += ["--no-cross-check"]
+    argv += ["--out", str(fake.tmp / "plan.json"), "--min-post-interval", "0"]
+    return u.main(argv + list(extra))
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def write_prices(tmp_path, mapping: dict[str, float]) -> pathlib.Path:
+    path = tmp_path / "prices.json"
+    path.write_text(json.dumps({"prices": mapping}), encoding="utf-8")
+    return path
+
+
+def read_plan(fake: FakeMF) -> dict:
+    return json.loads((fake.tmp / "plan.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# 1. /bs/portfolio HTML 解析
+# ---------------------------------------------------------------------------
+
+
+def test_parse_portfolio_reads_all_edit_forms_and_page_total():
+    rows = fixture_rows()
+    page = u.parse_portfolio(FakeMF(rows).html())
+    assert [r["asset_id"] for r in page["rows"]] == [r["asset_id"] for r in rows]
+    assert page["page_total"] == sum(r["value"] for r in rows)
+    # +1 は id が空の新規登録フォーム（行としては採用しない）／別 action は数えない
+    assert page["form_count"] == len(rows) + 1
+
+
+def test_parse_portfolio_excludes_new_registration_form():
+    page = u.parse_portfolio(FakeMF(fixture_rows()).html())
+    assert all(r["asset_id"] for r in page["rows"])
+    assert "" not in page["forms_by_id"]
+    assert len(page["rows"]) == len(fixture_rows())
+
+
+def test_parse_portfolio_keeps_token_out_of_rows_but_in_forms():
+    rows = fixture_rows()
+    page = u.parse_portfolio(FakeMF(rows).html())
+    assert set(page["rows"][0]) == {"asset_id", "name", "value"}
+    fields = page["forms_by_id"][rows[0]["asset_id"]]
+    assert fields["_method"] == "put"
+    assert fields["authenticity_token"].startswith("tok")
+
+
+def test_parse_portfolio_raises_without_edit_forms():
+    with pytest.raises(u.MFPageError):
+        u.parse_portfolio('<html><body><form action="/bs/new">'
+                          '<input name="user_asset_det[id]" value="1"></form></body></html>')
+
+
+# ---------------------------------------------------------------------------
+# 2. POST payload: `_method=put` + 金額だけ差し替え（数量は不変）
+# ---------------------------------------------------------------------------
+
+
+def test_put_asset_value_posts_to_portfolio_edit_with_method_put(fake):
+    page = fake.client.get_portfolio()
+    fields = page["forms_by_id"][fake.rows[0]["asset_id"]]
+    assert fake.client.put_asset_value(fields, 12345) == 302
+
+    assert len(fake.posts) == 1
+    post = fake.posts[0]
+    assert post["method"] == "POST"
+    assert post["url"] == EDIT_URL
+    assert post["fields"]["_method"] == "put"
+
+
+def test_put_asset_value_changes_only_the_value_field(fake):
+    page = fake.client.get_portfolio()
+    asset_id = fake.rows[3]["asset_id"]
+    before = dict(page["forms_by_id"][asset_id])
+    fake.client.put_asset_value(before, 95152)
+    posted = fake.posts[0]["fields"]
+
+    diff = {k: (before.get(k), posted.get(k))
+            for k in set(before) | set(posted)
+            if before.get(k) != posted.get(k)}
+    assert diff == {"user_asset_det[value]": (before["user_asset_det[value]"], "95152")}
+    # 数量は名称文字列に埋め込まれている＝名称が変わらない限り数量は不変
+    assert posted["user_asset_det[name]"] == before["user_asset_det[name]"]
+    assert posted["user_asset_det[id]"] == before["user_asset_det[id]"]
+    assert posted["_method"] == "put"
+
+
+def test_put_asset_value_is_recorded_as_single_post(fake):
+    page = fake.client.get_portfolio()
+    fake.client.put_asset_value(page["forms_by_id"][fake.rows[0]["asset_id"]], 1)
+    methods = [(e["method"], e["path"]) for e in fake.http_log]
+    assert methods == [("GET", "/bs/portfolio"), ("POST", "/bs/portfolio/edit")]
+    for entry in fake.http_log:
+        assert "cookie" not in json.dumps(entry).lower()
+
+
+def test_put_asset_value_returns_non_302_without_raising(fake):
+    fake.post_status = 500
+    page = fake.client.get_portfolio()
+    assert fake.client.put_asset_value(page["forms_by_id"][fake.rows[0]["asset_id"]], 100) == 500
+    assert fake.http_log[-1]["method"] == "POST"
+
+
+# ---------------------------------------------------------------------------
+# 3. ドライラン（送信 0）
+# ---------------------------------------------------------------------------
+
+
+def test_dry_run_makes_no_write_and_never_shells_out(monkeypatch, tmp_path):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("ドライランで通知コマンド（subprocess.run）が実行された")
+
+    monkeypatch.setattr(u.subprocess, "run", boom)
+    fake = make_fake(monkeypatch, tmp_path, fixture_rows())
+
+    argv = ["--rows-json", str(ROWS_FIXTURE), "--prices-json", str(CG_FIXTURE),
+            "--binance-json", str(BN_FIXTURE),
+            "--out", str(tmp_path / "plan.json"), "--quiet"]
+    assert u.main(argv) == 0
+
+    plan = read_plan(fake)
+    assert plan["writes_performed"] == 0
+    assert plan["mf_non_get_count"] == 0
+    assert plan["mode"] == "dry_run"
+    assert sum(1 for r in plan["rows"] if r["adopted"]) == 14
+
+
+# ---------------------------------------------------------------------------
+# 4. 実更新フロー（各件再GET・宛先は edit のみ）
+# ---------------------------------------------------------------------------
+
+
+def test_execute_updates_all_adopted_rows_and_posts_only_to_edit(fake):
+    assert run_main(fake, ["--execute", "--quiet"]) == 0
+
+    plan = read_plan(fake)
+    n = len([r for r in plan["rows"] if r["adopted"]])
+    assert n == 14
+    assert len(fake.posts) == n
+    assert {p["url"] for p in fake.posts} == {EDIT_URL}
+    assert {p["method"] for p in fake.posts} == {"POST"}
+    assert all(p["fields"]["_method"] == "put" for p in fake.posts)
+
+    # トランスポート層で見ても GET 以外の宛先は /bs/portfolio/edit だけ（他に 0 件）
+    non_get = [r for r in fake.requests if r["method"] != "GET"]
+    assert [(r["method"], r["url"]) for r in non_get] == [("POST", EDIT_URL)] * n
+
+    execution = plan["execution"]
+    assert execution["aborted"] is None
+    assert execution["verification"]["ok"] is True
+    assert execution["verification"]["checks"]["write_count"]["mf_non_get"] == n
+
+
+def test_execute_re_reads_portfolio_after_each_row(fake):
+    assert run_main(fake, ["--execute", "--quiet"]) == 0
+    kinds = [k for k, _ in fake.events]
+    assert kinds[0] == "GET"                       # 行データ取得
+    body = kinds[1:]
+    n = len(fake.posts)
+    assert body.count("POST") == n
+    for i in range(0, 2 * n, 2):
+        assert body[i] == "POST", f"POST→GET 交互でない: {body[:6]}"
+        assert body[i + 1] == "GET", f"POST 直後の再GETが無い: {body[:6]}"
+    assert body[-1] == "GET"                       # 全件後の再GET
+
+
+def test_execute_leaves_quantity_embedded_in_name_unchanged(fake):
+    before = {r["asset_id"]: r["name"] for r in fake.rows}
+    before_qty = {}
+    for r in fake.rows:
+        parsed = daily.parse_name(r["name"])
+        before_qty[r["asset_id"]] = parsed["quantity"] if parsed else None
+
+    assert run_main(fake, ["--execute", "--quiet"]) == 0
+
+    after = {r["asset_id"]: r["name"] for r in fake.rows}
+    assert after == before
+    for r in fake.rows:
+        parsed = daily.parse_name(r["name"])
+        assert (parsed["quantity"] if parsed else None) == before_qty[r["asset_id"]]
+    assert all(p["fields"]["user_asset_det[name]"] == before[p["asset_id"]]
+               for p in fake.posts)
+
+
+def test_execute_sends_exactly_one_summary_notification(fake, notifications):
+    assert run_main(fake, ["--execute", "--quiet"]) == 0
+    assert len(notifications) == 1
+    assert "評価額更新完了" in notifications[0]["message"]
+    assert notifications[0]["enabled"] is True
+
+
+def test_execute_stops_at_row_value_mismatch(fake, notifications):
+    targets = adopted_rows(fixture_plan())
+    fake.drift_asset = targets[1]["asset_id"]
+    fake.drift_amount = 1                          # 2件目だけ 1 円ズレさせる
+
+    assert run_main(fake, ["--execute", "--quiet"]) == 4
+
+    assert len(fake.posts) == 2                    # 不一致の行まで POST し、以後は止まる
+    execution = read_plan(fake)["execution"]
+    assert execution["aborted"].startswith("row_value_mismatch")
+    assert execution["verification"]["ok"] is False
+    assert len(execution["per_row_checks"]) == 2
+    assert execution["per_row_checks"][0]["ok"] is True
+    assert execution["per_row_checks"][1]["ok"] is False
+    assert notifications and "更新を中止" in notifications[0]["message"]
+
+
+def test_execute_plan_stops_when_edit_form_missing(fake):
+    page = fake.client.get_portfolio()
+    forms = dict(page["forms_by_id"])
+    first = adopted_rows(fixture_plan())[0]
+    del forms[first["asset_id"]]
+
+    args = argparse.Namespace(limit=None, min_post_interval=0.0)
+    result = u.execute_plan(args, fixture_plan(), fake.client, forms,
+                            page["rows"], page["page_total"], fake.http_log)
+    assert result["aborted"].startswith("form_not_found")
+    assert fake.posts == []
+
+
+def test_execute_limit_one_posts_a_single_row_and_verifies_scope(fake):
+    before = fake.row_map()
+    targets = adopted_rows(fixture_plan())
+
+    assert run_main(fake, ["--execute", "--limit", "1", "--quiet"]) == 0
+
+    assert len(fake.posts) == 1
+    assert fake.posts[0]["asset_id"] == targets[0]["asset_id"]
+    assert fake.posts[0]["value"] == targets[0]["new_value"]
+
+    execution = read_plan(fake)["execution"]
+    assert execution["verification"]["ok"] is True
+    checks = execution["verification"]["checks"]
+    assert checks["post_statuses"]["checked"] == 1
+    assert checks["post_statuses"]["expected_posts"] == 1
+    assert (execution["page_total_after"] - execution["page_total_before"]
+            == checks["total_delta"]["sum_row_delta"])
+
+    after = fake.row_map()
+    for row in targets[1:]:                        # 未実行の採用行は旧値のまま
+        assert after[row["asset_id"]] == before[row["asset_id"]]
+
+
+def test_execute_limit_zero_posts_nothing_and_notifies_nothing(fake, notifications):
+    assert run_main(fake, ["--execute", "--limit", "0", "--quiet"]) == 0
+    assert fake.posts == []
+    assert notifications == []
+
+
+def test_execute_keeps_previous_value_when_price_missing(fake, tmp_path):
+    prices = fixture_prices()
+    del prices["SOL"]
+    price_path = write_prices(tmp_path, {daily.COINGECKO_IDS[s]: v
+                                         for s, v in prices.items()})
+
+    assert run_main(fake, ["--execute", "--quiet"], prices=price_path) == 0
+
+    plan = read_plan(fake)
+    sol = [r for r in plan["rows"] if r["name"].startswith("SOL(")][0]
+    assert sol["skip_reason"] == "price_missing"
+    assert sol["new_value"] is None
+    assert not any(p["asset_id"] == sol["asset_id"] for p in fake.posts)
+    assert fake.row_map()[sol["asset_id"]] == sol["old_value"]
+
+
+# ---------------------------------------------------------------------------
+# 5. ±20% 判定の境界（19.9% 更新 / 20.0% 更新 / 20.1% 停止＋通知）
+# ---------------------------------------------------------------------------
+
+
+def _one_row_fake(monkeypatch, tmp_path):
+    return make_fake(monkeypatch, tmp_path,
+                     [{"asset_id": "9001", "name": "BTC(Zn)1", "value": 100000}])
+
+
+def test_guard_boundary_19_9pct_updates(monkeypatch, tmp_path, notifications):
+    fake = _one_row_fake(monkeypatch, tmp_path)
+    price_path = write_prices(tmp_path, {"bitcoin": 119900})   # +19.9%
+    assert run_main(fake, ["--execute", "--quiet"], prices=price_path,
+                    binance=None) == 0
+    assert len(fake.posts) == 1
+    assert fake.posts[0]["value"] == 119900
+    assert "評価額更新完了" in notifications[0]["message"]
+
+
+def test_guard_boundary_exactly_20pct_still_updates(monkeypatch, tmp_path, notifications):
+    fake = _one_row_fake(monkeypatch, tmp_path)
+    price_path = write_prices(tmp_path, {"bitcoin": 120000})   # ちょうど +20.0%
+    assert run_main(fake, ["--execute", "--quiet"], prices=price_path,
+                    binance=None) == 0
+    assert len(fake.posts) == 1                                # 「±20%を超える」ではない
+    assert fake.posts[0]["value"] == 120000
+    assert all("ガード" not in n["message"] for n in notifications)
+
+
+def test_guard_boundary_20_1pct_blocks_and_notifies(monkeypatch, tmp_path, notifications):
+    fake = _one_row_fake(monkeypatch, tmp_path)
+    price_path = write_prices(tmp_path, {"bitcoin": 120100})   # +20.1%
+    assert run_main(fake, ["--execute", "--quiet"], prices=price_path,
+                    binance=None) == 0
+    assert fake.posts == []
+    assert fake.row_map()["9001"] == 100000                    # 前回値のまま
+    assert len(notifications) == 1
+    message = notifications[0]["message"]
+    assert "±20%ガード発動" in message
+    assert "BTC(Zn)1" in message
+    assert "100,000→120,100円" in message
+    assert "+20.1%" in message
+    assert notifications[0]["enabled"] is True
+
+
+def test_guard_message_formats_amounts_and_pct():
+    row = {"name": "SOL(Zn)0.014247754", "old_value": 224, "new_value": 534,
+           "delta_pct": 138.3929}
+    message = u.guard_message(row)
+    assert "SOL(Zn)0.014247754" in message
+    assert "224→534円" in message
+    assert "(+138.4%)" in message
+
+
+def test_guard_test_mode_fires_guard_and_holds_missing_price(monkeypatch, tmp_path):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("--guard-test（--send-notify 無し）で通知が飛んだ")
+
+    monkeypatch.setattr(u.subprocess, "run", boom)
+    out = tmp_path / "guard.json"
+    assert u.main(["--guard-test", "--poison-symbol", "SOL", "--poison-factor", "2.5",
+                   "--out", str(out)]) == 0
+
+    plan = json.loads(out.read_text(encoding="utf-8"))
+    guard = [r for r in plan["rows"] if r["skip_reason"] == "change_gt_20pct"]
+    assert guard and any(r["name"].startswith("SOL(") for r in guard)
+    assert plan["notifications"]
+    missing = [r["name"] for r in plan["rows"] if r["skip_reason"] == "price_missing"]
+    assert missing                                  # 価格欠落 → 前回値維持
+    assert all(r["adopted"] is False for r in plan["rows"] if r["skip_reason"] == "price_missing")
+
+
+# ---------------------------------------------------------------------------
+# 6. 通知（オフライン・シェルに括弧を壊されない）
+# ---------------------------------------------------------------------------
+
+
+def test_send_notification_disabled_does_not_shell_out(monkeypatch, capsys):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("enabled=False で subprocess.run が呼ばれた")
+
+    monkeypatch.setattr(u.subprocess, "run", boom)
+    assert REAL_SEND_NOTIFICATION("ssh host script", "msg (+20.1%)", enabled=False) == "skipped"
+    assert "[notify:skipped-dry]" in capsys.readouterr().out
+
+
+def test_send_notification_passes_message_as_single_quoted_arg(monkeypatch):
+    captured = {}
+
+    class Proc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(argv, **_kwargs):
+        captured["argv"] = argv
+        return Proc()
+
+    monkeypatch.setattr(u.subprocess, "run", fake_run)
+    message = "[MF暗号資産] ±20%ガード発動・更新スキップ: SOL(Zn)0.014247754 224→534円 (+138.4%)"
+    assert REAL_SEND_NOTIFICATION("ssh root@100.110.37.47 python3 /root/mf-notify-telegram.py",
+                                  message, enabled=True) == "sent"
+    argv = captured["argv"]
+    assert argv[:4] == ["ssh", "root@100.110.37.47", "python3", "/root/mf-notify-telegram.py"]
+    assert argv[-1] == shlex.quote(message)
+    # リモートシェルが解釈しても 1 引数・括弧が壊れない
+    assert shlex.split(argv[-1]) == [message]
+
+
+def test_send_notification_failure_is_not_fatal(monkeypatch):
+    class Proc:
+        returncode = 1
+        stdout = ""
+        stderr = "boom\n"
+
+    monkeypatch.setattr(u.subprocess, "run", lambda *_a, **_k: Proc())
+    assert REAL_SEND_NOTIFICATION("ssh host script", "m", enabled=True) == "failed"
+
+
+# ---------------------------------------------------------------------------
+# 7. 更新 0 件の日 / 引数の拒否
+# ---------------------------------------------------------------------------
+
+
+def test_zero_update_day_sends_nothing(fake, notifications, capsys):
+    assert run_main(fake, ["--execute", "--quiet"]) == 0
+    assert notifications and fake.posts                   # 1回目は更新あり
+
+    notifications.clear()
+    fake.posts.clear()
+
+    assert run_main(fake, ["--execute"]) == 0             # 2回目: 既に新値 → 採用0件
+    out = capsys.readouterr().out
+    assert fake.posts == []
+    assert notifications == []
+    assert "何も送らない" in out
+
+
+def test_execute_rejects_stale_rows_json():
+    assert u.main(["--execute", "--rows-json", str(ROWS_FIXTURE)]) == 2
+
+
+def test_guard_test_rejects_execute():
+    assert u.main(["--guard-test", "--execute"]) == 2

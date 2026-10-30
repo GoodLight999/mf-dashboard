@@ -597,11 +597,13 @@ def main(argv: list[str] | None = None) -> int:
         print(msg, file=sys.stderr)
         return 4
 
-    if plan["summary"]["adopted_rows"] > 0:
+    executed = result["executed_summary"]
+    if executed["adopted_rows"] > 0:
         send_notification(args.notify_cmd,
-                          summary_message(result["executed_summary"], "execute"),
+                          summary_message(executed, "execute"),
                           enabled=True)
     else:
+        # 実行した行が 0 件の日（--limit 0 を含む）は何も送らない
         print("更新 0 件・通知行 0 → 何も送らない（仕様通り）")
     if not args.quiet:
         checks = result["verification"]["checks"]
