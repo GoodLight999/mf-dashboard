@@ -34,3 +34,7 @@ docs/plans
 error-*.png
 .claude/scheduled_tasks.lock
 com.mf-dashboard.e2e-crawler.plist
+
+# Python bytecode (tools/)
+__pycache__/
+*.pyc
